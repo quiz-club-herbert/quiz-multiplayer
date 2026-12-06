@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { MemoryStorageDriver } from "../../src/services/storage-driver.js";
+import { MemoryStorageDriver, type StorageDriver, type StoredFile } from "../../src/services/storage-driver.js";
 import { SyncManager } from "../../src/services/sync-manager.js";
 import { buildSnapshot, snapshotHash } from "../../src/core/question-engine.js";
 import { createManifest, newMatchId } from "../../src/repositories/matches.js";
@@ -53,6 +53,32 @@ describe("protocolo descentralizado via StorageDriver", () => {
     await expect(sync.listOpenMatches()).resolves.toEqual([manifest]);
     expect(recursiveList).toHaveBeenCalledWith("partidas");
     expect(directList).not.toHaveBeenCalled();
+  });
+
+  it("keeps list-only legacy drivers compatible when optional capabilities are absent", async () => {
+    const manifest = createManifest({
+      matchId: "partida_legacy", matchType: "individual", title: "Legada",
+      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+    });
+    const file: StoredFile = {
+      id: "legacy-file",
+      name: "partida.json",
+      path: `partidas/${manifest.matchId}/partida.json`,
+      content: JSON.stringify(manifest),
+      modifiedTime: "2026-12-06T00:00:00.000Z",
+      parentPath: `partidas/${manifest.matchId}`,
+      ancestors: ["partidas", `partidas/${manifest.matchId}`]
+    };
+    const legacyDriver: StorageDriver = {
+      kind: "google-drive",
+      list: vi.fn(async () => [file]),
+      readFile: vi.fn(async () => null),
+      writeFile: vi.fn(async () => file),
+      deleteFile: vi.fn(async () => undefined)
+    };
+
+    await expect(new SyncManager(legacyDriver).listOpenMatches()).resolves.toEqual([manifest]);
+    expect(legacyDriver.list).toHaveBeenCalledWith("partidas");
   });
 
   it("publica manifesto+snapshot e recarrega com verificação de hash", async () => {

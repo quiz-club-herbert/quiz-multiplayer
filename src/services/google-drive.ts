@@ -117,6 +117,54 @@ export class GoogleDriveDriver implements StorageDriver {
     return out;
   }
 
+  /** Lists files in a folder and recursively walks its child folders. */
+  async listDescendants(folderPath: string): Promise<StoredFile[]> {
+    const rootId = await this.ensureFolder(folderPath);
+    const out: StoredFile[] = [];
+    const visitedFolders = new Set([rootId]);
+
+    const visit = async (folderId: string, logicalFolder: string): Promise<void> => {
+      let nextPageToken: string | undefined;
+      do {
+        const params = new URLSearchParams({
+          q: `'${folderId}' in parents and trashed = false`,
+          fields: "nextPageToken,files(id,name,modifiedTime,mimeType)",
+          pageSize: "1000"
+        });
+        if (nextPageToken) params.set("pageToken", nextPageToken);
+        const res = await this.req(`${API}/files?${params.toString()}`);
+        const page = (await res.json()) as {
+          nextPageToken?: string;
+          files?: { id: string; name: string; modifiedTime?: string; mimeType: string }[];
+        };
+
+        for (const entry of page.files ?? []) {
+          const logicalPath = [logicalFolder, entry.name].filter(Boolean).join("/");
+          if (entry.mimeType === FOLDER_MIME) {
+            if (visitedFolders.has(entry.id)) continue;
+            visitedFolders.add(entry.id);
+            await visit(entry.id, logicalPath);
+            continue;
+          }
+          const content = await this.download(entry.id);
+          out.push({
+            id: entry.id,
+            name: entry.name,
+            path: logicalPath,
+            content,
+            modifiedTime: entry.modifiedTime ?? new Date().toISOString(),
+            parentPath: logicalFolder,
+            ancestors: getAncestorPaths(logicalPath)
+          });
+        }
+        nextPageToken = page.nextPageToken;
+      } while (nextPageToken);
+    };
+
+    await visit(rootId, folderPath);
+    return out;
+  }
+
   async readFile(path: string): Promise<string | null> {
     const parts = path.split("/").filter(Boolean);
     const name = parts.pop()!;

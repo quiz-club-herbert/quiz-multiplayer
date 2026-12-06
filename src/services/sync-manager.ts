@@ -33,13 +33,22 @@ export class SyncManager {
   }
 
   async listOpenMatches(): Promise<MatchManifest[]> {
-    const files = await this.drive.list("partidas");
+    let manifestContents: string[];
+    if (this.drive.listOpenMatchManifests) {
+      manifestContents = await this.drive.listOpenMatchManifests();
+    } else {
+      const files = this.drive.listDescendants
+        ? await this.drive.listDescendants("partidas")
+        : await this.drive.list("partidas");
+      manifestContents = files
+        .filter((file) => file.path.endsWith("/partida.json"))
+        .map((file) => file.content);
+    }
     const manifests: MatchManifest[] = [];
     const seen = new Set<string>();
-    for (const f of files) {
-      if (!f.path.endsWith("/partida.json")) continue;
+    for (const content of manifestContents) {
       try {
-        const m = JSON.parse(f.content) as MatchManifest;
+        const m = JSON.parse(content) as MatchManifest;
         if (m.status === "open" || m.status === "in_progress") {
           if (!seen.has(m.matchId)) { seen.add(m.matchId); manifests.push(m); }
         }

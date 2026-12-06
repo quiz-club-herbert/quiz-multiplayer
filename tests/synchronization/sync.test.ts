@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { MemoryStorageDriver } from "../../src/services/storage-driver.js";
 import { SyncManager } from "../../src/services/sync-manager.js";
 import { buildSnapshot, snapshotHash } from "../../src/core/question-engine.js";
@@ -21,6 +21,40 @@ function makeRounds() {
 }
 
 describe("protocolo descentralizado via StorageDriver", () => {
+  it("prefers indexed open-match manifests when the driver supports them", async () => {
+    const manifest = createManifest({
+      matchId: "partida_indexada", matchType: "individual", title: "Indexada",
+      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+    });
+    const drive = Object.assign(new MemoryStorageDriver(), {
+      list: vi.fn(async () => []),
+      listDescendants: vi.fn(async () => []),
+      listOpenMatchManifests: vi.fn(async () => [JSON.stringify(manifest)])
+    });
+    const sync = new SyncManager(drive);
+
+    await expect(sync.listOpenMatches()).resolves.toEqual([manifest]);
+    expect(drive.listOpenMatchManifests).toHaveBeenCalledOnce();
+    expect(drive.listDescendants).not.toHaveBeenCalled();
+    expect(drive.list).not.toHaveBeenCalled();
+  });
+
+  it("uses recursive descendants when the driver has no open-match index", async () => {
+    const manifest = createManifest({
+      matchId: "partida_recursiva", matchType: "individual", title: "Recursiva",
+      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+    });
+    const drive = new MemoryStorageDriver();
+    await drive.writeFile(`partidas/${manifest.matchId}/partida.json`, JSON.stringify(manifest));
+    const directList = vi.spyOn(drive, "list");
+    const recursiveList = vi.spyOn(drive, "listDescendants");
+    const sync = new SyncManager(drive);
+
+    await expect(sync.listOpenMatches()).resolves.toEqual([manifest]);
+    expect(recursiveList).toHaveBeenCalledWith("partidas");
+    expect(directList).not.toHaveBeenCalled();
+  });
+
   it("publica manifesto+snapshot e recarrega com verificação de hash", async () => {
     const drive = new MemoryStorageDriver();
     const sync = new SyncManager(drive);

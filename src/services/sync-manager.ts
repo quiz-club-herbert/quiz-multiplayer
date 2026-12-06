@@ -16,6 +16,10 @@ function asError(error: unknown): Error {
   return new Error(String(error));
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 /**
  * Protocolo descentralizado (secao 12): manifesto imutavel, registros
  * individuais cumulativos com revision, fila de sincronizacao, prazo de
@@ -27,24 +31,56 @@ export class SyncManager {
 
   private matchPath(matchId: string) { return `partidas/${matchId}`; }
 
+  private isRoundConfig(value: unknown): boolean {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const round = value as Record<string, unknown>;
+    if (typeof round.roundId !== "string" || !/^round_\d{2}$/.test(round.roundId)) return false;
+
+    const theme = round.theme;
+    if (!theme || typeof theme !== "object" || Array.isArray(theme)) return false;
+    const packIds = (theme as Record<string, unknown>).packIds;
+    const validPackIds = packIds === "all" ||
+      (Array.isArray(packIds) && packIds.length > 0 && packIds.every(isNonEmptyString));
+    const validDifficulty = (typeof round.difficulty === "number" &&
+      Number.isInteger(round.difficulty) && round.difficulty >= 1 && round.difficulty <= 5) ||
+      round.difficulty === "mixed" || round.difficulty === "progressive";
+
+    return validPackIds &&
+      (round.type === "multiple_choice" || round.type === "true_false" || round.type === "mixed") &&
+      (round.mode === "normal" || round.mode === "lightning") &&
+      validDifficulty &&
+      typeof round.quantity === "number" && Number.isInteger(round.quantity) &&
+      round.quantity >= 1 && round.quantity <= 200 &&
+      typeof round.timeLimitMs === "number" && Number.isInteger(round.timeLimitMs) &&
+      round.timeLimitMs >= 3000 && round.timeLimitMs <= 60000;
+  }
+
   private isOpenMatchManifest(value: unknown): value is MatchManifest {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const manifest = value as Record<string, unknown>;
-    if (typeof manifest.matchId !== "string" || !manifest.matchId.trim() ||
-        typeof manifest.title !== "string" || !manifest.title.trim() ||
+    if (manifest.schemaVersion !== "1.0.0" ||
+        typeof manifest.matchId !== "string" || !/^partida_[a-zA-Z0-9-]+$/.test(manifest.matchId) ||
+        typeof manifest.title !== "string" || !manifest.title.trim() || manifest.title.length > 120 ||
+        !isNonEmptyString(manifest.createdBy) ||
+        typeof manifest.createdAtIso !== "string" || !Number.isFinite(Date.parse(manifest.createdAtIso)) ||
         (manifest.status !== "open" && manifest.status !== "in_progress") ||
         (manifest.matchType !== "individual" && manifest.matchType !== "teams") ||
-        !Array.isArray(manifest.roster) || !Array.isArray(manifest.rounds)) return false;
+        !Array.isArray(manifest.roster) || manifest.roster.length === 0 ||
+        !Array.isArray(manifest.rounds) || manifest.rounds.length === 0 ||
+        !manifest.rounds.every((round) => this.isRoundConfig(round)) ||
+        typeof manifest.snapshotHash !== "string" || !/^[0-9a-f]{8}$/.test(manifest.snapshotHash) ||
+        typeof manifest.syncWindowMs !== "number" || !Number.isInteger(manifest.syncWindowMs) ||
+        manifest.syncWindowMs < 5000 || manifest.syncWindowMs > 600000) return false;
 
     return manifest.roster.every((member: unknown) => {
       if (!member || typeof member !== "object" || Array.isArray(member)) return false;
       const rosterMember = member as Record<string, unknown>;
-      return typeof rosterMember.playerId === "string" && !!rosterMember.playerId.trim() &&
-        typeof rosterMember.displayName === "string" && !!rosterMember.displayName.trim() &&
+      return isNonEmptyString(rosterMember.playerId) &&
+        isNonEmptyString(rosterMember.displayName) &&
         (rosterMember.avatarId === undefined ||
-          (typeof rosterMember.avatarId === "string" && !!rosterMember.avatarId.trim())) &&
+          (isNonEmptyString(rosterMember.avatarId) && rosterMember.avatarId.length <= 40)) &&
         (rosterMember.team === undefined ||
-          (typeof rosterMember.team === "string" && !!rosterMember.team.trim()));
+          (isNonEmptyString(rosterMember.team) && rosterMember.team.length <= 40));
     });
   }
 

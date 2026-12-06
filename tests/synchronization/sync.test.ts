@@ -20,11 +20,15 @@ function makeRounds() {
   }];
 }
 
+function makeRoster() {
+  return [{ playerId: "j1", displayName: "Jogador" }];
+}
+
 describe("protocolo descentralizado via StorageDriver", () => {
   it("streams only unique open manifests and exposes listener cleanup/errors", () => {
     const open = createManifest({
       matchId: "partida_aberta", matchType: "individual", title: "Aberta",
-      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
     });
     const inProgress = { ...open, matchId: "partida_rodando", status: "in_progress" as const };
     const closed = { ...open, matchId: "partida_fechada", status: "finished" as const };
@@ -48,6 +52,15 @@ describe("protocolo descentralizado via StorageDriver", () => {
       JSON.stringify(open),
       "not json",
       JSON.stringify({ matchId: "manifest_incompleto", status: "open", title: "Sem estrutura" }),
+      JSON.stringify({
+        matchId: "partida_sem_contrato", title: "Campos de lobby apenas", status: "open",
+        matchType: "individual", roster: makeRoster(), rounds: makeRounds()
+      }),
+      JSON.stringify({
+        ...open,
+        matchId: "partida_rodada_invalida",
+        rounds: [{ roundId: "round_01", theme: { packIds: ["pack"] }, type: "mixed", mode: "normal", difficulty: "mixed", quantity: 5 }]
+      }),
       JSON.stringify({ ...open, matchId: "manifest_roster_invalido", roster: [{ playerId: 7, displayName: "Inválido" }] }),
       JSON.stringify(inProgress),
       JSON.stringify(closed),
@@ -86,7 +99,7 @@ describe("protocolo descentralizado via StorageDriver", () => {
   it("prefers indexed open-match manifests when the driver supports them", async () => {
     const manifest = createManifest({
       matchId: "partida_indexada", matchType: "individual", title: "Indexada",
-      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
     });
     const drive = Object.assign(new MemoryStorageDriver(), {
       list: vi.fn(async () => []),
@@ -104,7 +117,7 @@ describe("protocolo descentralizado via StorageDriver", () => {
   it("uses recursive descendants when the driver has no open-match index", async () => {
     const manifest = createManifest({
       matchId: "partida_recursiva", matchType: "individual", title: "Recursiva",
-      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
     });
     const drive = new MemoryStorageDriver();
     await drive.writeFile(`partidas/${manifest.matchId}/partida.json`, JSON.stringify(manifest));
@@ -120,7 +133,7 @@ describe("protocolo descentralizado via StorageDriver", () => {
   it("keeps list-only legacy drivers compatible when optional capabilities are absent", async () => {
     const manifest = createManifest({
       matchId: "partida_legacy", matchType: "individual", title: "Legada",
-      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
     });
     const file: StoredFile = {
       id: "legacy-file",

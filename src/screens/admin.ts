@@ -1,12 +1,10 @@
 import type { App } from "../app.js";
 import { el, toast } from "../components/ui.js";
-import { pickDriveQuestionPack } from "../services/google-picker.js";
 
 /**
  * Tela administrativa (seção 23 do plano / Fase 7): diagnóstico de pacotes
  * inválidos, conflitos, listagem/cancelamento de partidas e métricas.
- * Permissões reais dependem do modelo de autenticação e do Drive
- * (escopo drive.file enxerga apenas arquivos criados pela aplicação).
+ * Permissões reais dependem do modelo de autenticação e das regras Firestore.
  */
 export async function adminScreen(root: HTMLElement, app: App) {
   root.append(el("header", { class: "page-heading" }, [
@@ -22,35 +20,36 @@ export async function adminScreen(root: HTMLElement, app: App) {
 
   const catalog = await app.refreshCatalog();
 
-  if (app.mode === "google-drive") {
-    root.append(el("section", { class: "card drive-import-card" }, [
-      el("h2", {}, ["Adicionar pacote de perguntas"]),
-      el("p", { class: "muted" }, [
-        "Escolhe um ficheiro JSON no Drive. O pacote é validado antes de entrar no catálogo partilhado."
-      ]),
-      el("button", {
-        class: "secondary-button",
-        onclick: async () => {
-          try {
-            if (!app.auth?.accessToken || !app.drivePickerConfig) {
-              throw new Error("Faz login no Google antes de importar.");
-            }
-            const file = await pickDriveQuestionPack(
-              app.auth.accessToken,
-              app.drivePickerConfig.apiKey,
-              app.drivePickerConfig.projectNumber
-            );
-            if (!file) return;
-            await app.importDriveQuestionPack(file.id, file.name);
-            toast("Pacote importado e validado.");
-            await app.navigate(adminScreen);
-          } catch (error) {
-            toast("Não foi possível importar: " + (error as Error).message);
-          }
-        }
-      }, ["Escolher pacote do Drive"])
-    ]));
-  }
+  const fileInput = el("input", {
+    class: "pack-file-input",
+    type: "file",
+    accept: ".json,application/json",
+    "aria-label": "Escolher pacote de perguntas em JSON",
+    onchange: async (event: Event) => {
+      const input = event.currentTarget as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      try {
+        await app.importQuestionPack(file.name, await file.text());
+        toast("Pacote importado e validado.");
+        await app.navigate(adminScreen);
+      } catch (error) {
+        toast("Não foi possível importar: " + (error as Error).message);
+        input.disabled = false;
+        input.value = "";
+      }
+    }
+  });
+  root.append(el("section", { class: "card pack-import-card" }, [
+    el("h2", {}, ["Adicionar pacote de perguntas"]),
+    el("p", { class: "muted" }, [
+      app.mode === "firebase"
+        ? "Escolhe um ficheiro .json no teu dispositivo. O pacote é validado antes de entrar no catálogo partilhado."
+        : "Escolhe um ficheiro .json no teu dispositivo. O pacote válido fica guardado neste navegador."
+    ]),
+    fileInput
+  ]));
 
   // ---- Diagnóstico de pacotes ----
   const validCard = el("div", { class: "card" }, [

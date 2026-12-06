@@ -205,7 +205,7 @@ describe("protocolo descentralizado via StorageDriver", () => {
       ancestors: ["partidas", `partidas/${manifest.matchId}`]
     };
     const legacyDriver: StorageDriver = {
-      kind: "google-drive",
+      kind: "memory",
       list: vi.fn(async () => [file]),
       readFile: vi.fn(async () => null),
       writeFile: vi.fn(async () => file),

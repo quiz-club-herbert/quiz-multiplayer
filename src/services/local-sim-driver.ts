@@ -1,8 +1,8 @@
 import { getAncestorPaths, type StorageDriver, type StoredFile } from "./storage-driver.js";
 
 /**
- * Simulador do Drive no navegador: a mesma árvore lógica do Drive (seção 3)
- * persistida em localStorage. Permite jogar e demonstrar TODO o fluxo
+ * Simulador de armazenamento no navegador: árvore lógica persistida em
+ * localStorage. Permite jogar e demonstrar TODO o fluxo
  * descentralizado sem credenciais Google (útil no GitHub Pages e offline).
  * Pacotes de exemplo em public/packs/ são pré-carregados sob perguntas/.
  */

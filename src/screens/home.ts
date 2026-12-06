@@ -27,9 +27,9 @@ function appHeader(app: App): HTMLElement {
       el("span", { class: "brand-name" }, ["quiz club"])
     ]),
     el("div", { class: "topbar-tools" }, [
-      el("span", { class: `connection-pill${app.mode === "google-drive" ? " is-live" : " is-demo"}` }, [
+      el("span", { class: `connection-pill${app.mode === "firebase" ? " is-live" : " is-demo"}` }, [
         el("span", { class: "connection-dot", "aria-hidden": "true" }),
-        app.mode === "google-drive" ? "Drive conectado" : "Modo demonstração"
+        app.mode === "firebase" ? "Firebase ativo" : "Modo demonstração"
       ]),
       player ? el("div", { class: "profile-chip" }, [
         avatarImage(player.avatarId, "profile-chip-avatar"),
@@ -139,7 +139,7 @@ function renderDashboard(root: HTMLElement, app: App) {
       el("p", { class: "eyebrow" }, ["A SALA É TUA"]),
       el("h1", { class: "hero-title" }, [`Olá, ${player.displayName}.`]),
       el("p", { class: "hero-description" }, [
-        app.mode === "google-drive"
+        app.mode === "firebase"
           ? "Reúne os teus amigos, escolhe um tema e vê quem responde primeiro."
           : "Cria uma partida de demonstração e experimenta o ritmo do jogo."
       ]),
@@ -232,14 +232,10 @@ function renderDashboard(root: HTMLElement, app: App) {
       el("button", {
         class: "text-button",
         onclick: async () => {
-          const { driveSetupScreen } = await import("./drive-setup.js");
-          await app.navigate(driveSetupScreen);
+          await app.auth!.signOut();
+          window.location.reload();
         }
-      }, ["Mudar pasta Drive"]),
-      el("button", {
-        class: "text-button",
-        onclick: () => { app.auth!.signOut(); toast("Sessão encerrada. Recarrega para entrar novamente."); }
-      }, ["Sair do Google"])
+      }, ["Terminar sessão"])
     ]));
   }
 }

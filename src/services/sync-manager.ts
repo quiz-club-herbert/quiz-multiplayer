@@ -284,7 +284,7 @@ export class SyncManager {
       roster: manifest.roster,
       maxRoundReached: maxRound
     });
-    void cutoffIso; // metadados de prazo podem ser verificados via Drive quando necessario
+    void cutoffIso; // metadados de prazo podem ser verificados no protocolo de sincronização
 
     const teams = this.computeTeams(manifest, ranking);
     return { ranking, teams, provisional, pendingPlayers };

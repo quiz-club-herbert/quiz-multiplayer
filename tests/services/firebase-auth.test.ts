@@ -49,6 +49,19 @@ describe("FirebaseAuthService", () => {
     expect(changed).toHaveBeenLastCalledWith(null);
   });
 
+  it("waits for the authenticated user after a popup sign-in", async () => {
+    const adapter = new FakeAuthAdapter();
+    const auth = new FirebaseAuthService(adapter);
+    await auth.ready;
+    const user = { uid: "u3", email: "quiz@example.com", displayName: "Quiz", photoURL: null };
+    const signedIn = auth.waitForUser();
+
+    adapter.user = user;
+    adapter.stateListener?.(user);
+
+    await expect(signedIn).resolves.toEqual(user);
+  });
+
   it("removes state listeners when unsubscribed", async () => {
     const auth = new FirebaseAuthService(new FakeAuthAdapter());
     const changed = vi.fn();

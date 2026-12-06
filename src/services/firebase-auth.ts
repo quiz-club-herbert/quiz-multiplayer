@@ -67,6 +67,18 @@ export class FirebaseAuthService {
   get currentUser(): FirebaseUserInfo | null { return this.userValue; }
   get user(): FirebaseUserInfo | null { return this.userValue; }
 
+  /** Resolves on the next signed-in state, including the update after popup login. */
+  waitForUser(): Promise<FirebaseUserInfo> {
+    if (this.userValue) return Promise.resolve(this.userValue);
+    return new Promise((resolve) => {
+      const unsubscribe = this.onAuthStateChanged((user) => {
+        if (!user) return;
+        unsubscribe();
+        resolve(user);
+      });
+    });
+  }
+
   async signIn(): Promise<void> {
     await this.adapter.signInWithGoogle();
   }

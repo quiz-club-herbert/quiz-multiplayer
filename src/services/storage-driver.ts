@@ -22,7 +22,7 @@ export function getAncestorPaths(path: string): string[] {
 }
 
 export interface StorageDriver {
-  readonly kind: "firebase" | "google-drive" | "local-simulator" | "memory";
+  readonly kind: "firebase" | "local-simulator" | "memory";
   /** Lista apenas os arquivos que são filhos diretos da pasta lógica. */
   list(folderPath: string): Promise<StoredFile[]>;
   /** Lista arquivos filhos diretos e de todas as subpastas, quando suportado. */
@@ -38,12 +38,6 @@ export interface StorageDriver {
     listener: (manifests: string[]) => void,
     onError?: (error: Error) => void
   ): (() => void) | null;
-  /** ID da pasta raiz escolhida no Google Picker. */
-  rootFolderId?: string;
-  /** Define a pasta de grupo escolhida no Google Picker. */
-  setRootFolderId?(folderId: string): void;
-  /** Reads one file explicitly opened through a connected file picker. */
-  readSelectedFile?(fileId: string): Promise<string>;
 }
 
 /** Implementação em memória — usada nos testes e como fallback seguro. */

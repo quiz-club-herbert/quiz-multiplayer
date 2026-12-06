@@ -2,7 +2,7 @@
  * Cronômetro LOCAL por jogador — regra central da competição (seção 1.1):
  * a velocidade é medida do instante em que a pergunta fica visível/interativa
  * até a seleção, usando performance.now() no próprio dispositivo.
- * O Google Drive nunca é cronômetro nem árbitro por ordem de chegada.
+ * O armazenamento remoto nunca é cronômetro nem árbitro por ordem de chegada.
  */
 
 export interface TimerClock {

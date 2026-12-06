@@ -4,8 +4,8 @@ import { join, dirname, basename } from "node:path";
 import { getAncestorPaths, type StorageDriver, type StoredFile } from "./storage-driver.js";
 
 /**
- * Simulador local do Google Drive para testes e demonstracao sem internet:
- * mapeia a arvore logica do Drive (secao 3) para uma pasta local em disco.
+ * Adaptador de arquivos em disco para testes e demonstracao sem internet:
+ * mapeia caminhos lógicos para uma pasta local.
  * NAO e usado no bundle do navegador (import apenas em Node/testes/CLI).
  */
 export class LocalDriveDriver implements StorageDriver {

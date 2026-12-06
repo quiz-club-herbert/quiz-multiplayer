@@ -1,7 +1,9 @@
 import type { StorageDriver } from "./services/storage-driver.js";
 import { LocalSimDriver } from "./services/local-sim-driver.js";
-import { GoogleDriveDriver } from "./services/google-drive.js";
-import { GoogleAuthService } from "./services/google-auth.js";
+import type { FirebaseAuthService } from "./services/firebase-auth.js";
+import { readFirebaseConfig } from "./services/firebase-config.js";
+import { importQuestionPack } from "./services/question-pack-import.js";
+import { seedBundledQuestionPacks } from "./services/question-pack-seed.js";
 import { SyncManager } from "./services/sync-manager.js";
 import type { CacheManager } from "./services/cache-manager.js";
 import { getDb } from "./database/indexed-db.js";
@@ -10,7 +12,6 @@ import { ParticleSystem, type Quality } from "./animations/particles.js";
 import type { PlayerFile } from "./types/index.js";
 import { buildCatalog, type Catalog } from "./repositories/questions.js";
 import { loadPlayer, savePlayer } from "./repositories/players.js";
-import { validateQuestionPackText } from "./services/file-validator.js";
 
 export interface AppSettings {
   quality: Quality;
@@ -20,7 +21,7 @@ export interface AppSettings {
 
 export interface App {
   driver: StorageDriver;
-  auth: GoogleAuthService | null;
+  auth: FirebaseAuthService | null;
   sync: SyncManager;
   cache: CacheManager;
   sfx: Sfx;
@@ -29,21 +30,18 @@ export interface App {
   player: PlayerFile | null;
   catalog: Catalog | null;
   storageWarning?: string;
-  drivePickerConfig: { apiKey: string; projectNumber: string } | null;
-  driveRootFolderId: string | null;
   /** troca de tela: cada tela registra um render(root: HTMLElement) */
   navigate(render: (root: HTMLElement, app: App) => void | Promise<void>): Promise<void>;
   /** Registra recursos da tela atual para liberar ao navegar para outra tela. */
   registerScreenCleanup(cleanup: () => void): void;
   setPlayer(p: PlayerFile | null): Promise<void>;
-  setDriveRootFolder(folderId: string): void;
-  importDriveQuestionPack(fileId: string, fileName: string): Promise<void>;
+  importQuestionPack(fileName: string, content: string): Promise<void>;
+  ensureBundledQuestionPacks(): Promise<void>;
   refreshCatalog(): Promise<Catalog>;
-  mode: "google-drive" | "local-sim";
+  mode: "firebase" | "local-sim";
 }
 
 const SETTINGS_KEY = "quiz:settings";
-const DRIVE_ROOT_KEY = "quiz:drive-root-folder-id";
 
 async function loadSettings(): Promise<AppSettings> {
   const defaults: AppSettings = { quality: "ultra", reduceMotion: false, muted: false };
@@ -58,6 +56,26 @@ async function saveSettings(s: AppSettings) {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* ignore */ }
 }
 
+async function loadBundledQuestionPacks(): Promise<{ path: string; content: string }[]> {
+  const manifestResponse = await fetch("./packs/manifest.json");
+  if (!manifestResponse.ok) throw new Error("Não foi possível carregar o manifesto dos pacotes de exemplo.");
+  const raw: unknown = await manifestResponse.json();
+  const files = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as { files?: unknown }).files
+    : null;
+  if (!Array.isArray(files) || !files.every((file) =>
+    typeof file === "string" && file.toLowerCase().endsWith(".json") &&
+    !file.includes("/") && !file.includes("\\")
+  )) {
+    throw new Error("O manifesto dos pacotes de exemplo é inválido.");
+  }
+  return Promise.all(files.map(async (file) => {
+    const response = await fetch(`./packs/${file}`);
+    if (!response.ok) throw new Error(`Não foi possível carregar o pacote de exemplo ${file}.`);
+    return { path: `perguntas/${file}`, content: await response.text() };
+  }));
+}
+
 export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   const cache = await getDb();
   const sfx = new Sfx();
@@ -65,33 +83,33 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   const settings = await loadSettings();
   sfx.muted = settings.muted;
 
-  const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? null;
-  const apiKey = (import.meta.env.VITE_GOOGLE_API_KEY as string | undefined) ?? null;
-  const projectNumber = (import.meta.env.VITE_GOOGLE_PROJECT_NUMBER as string | undefined) ?? null;
-  const storedDriveRootId = localStorage.getItem(DRIVE_ROOT_KEY);
-  const googleConfigIsPartial = [clientId, apiKey, projectNumber].some(Boolean) &&
-    !(clientId && apiKey && projectNumber);
+  const configResult = readFirebaseConfig(import.meta.env);
 
   let driver: StorageDriver;
-  let auth: GoogleAuthService | null = null;
-  let mode: "google-drive" | "local-sim";
+  let auth: FirebaseAuthService | null = null;
+  let mode: "firebase" | "local-sim";
 
-  if (clientId && apiKey && projectNumber) {
-    auth = new GoogleAuthService({ clientId, scopes: ["https://www.googleapis.com/auth/drive.file"] });
-    driver = new GoogleDriveDriver(() => auth!.accessToken, storedDriveRootId ?? "");
-    mode = "google-drive";
+  if (configResult.status === "ready") {
+    const [firebaseAppSdk, firebaseAuth, firestoreSdk, firebaseStorage] = await Promise.all([
+      import("firebase/app"),
+      import("./services/firebase-auth.js"),
+      import("firebase/firestore"),
+      import("./services/firebase-storage.js")
+    ]);
+    const firebaseApp = firebaseAppSdk.getApps().some((app) => app.name === "[DEFAULT]")
+      ? firebaseAppSdk.getApp()
+      : firebaseAppSdk.initializeApp(configResult.config);
+    auth = firebaseAuth.createFirebaseAuth(firebaseApp);
+    driver = new firebaseStorage.FirebaseStorageDriver(
+      firebaseStorage.createFirestoreGateway(firestoreSdk.getFirestore(firebaseApp))
+    );
+    await auth.ready;
+    mode = "firebase";
   } else {
-    // Modo local/simulação: pacotes de demonstração vindos do build.
+    // Modo de demonstração: pacotes de exemplo vindos do build.
     const sim = new LocalSimDriver();
     try {
-      const manifest = await (await fetch("./packs/manifest.json")).json() as { files: string[] };
-      const packs = await Promise.all(
-        manifest.files.map(async (f) => ({
-          path: `perguntas/${f}`,
-          content: await (await fetch(`./packs/${f}`)).text()
-        }))
-      );
-      await sim.seedDemoPacks(packs);
+      await seedBundledQuestionPacks(sim, await loadBundledQuestionPacks());
     } catch { /* sem packs de demonstração */ }
     driver = sim;
     mode = "local-sim";
@@ -100,15 +118,12 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   const sync = new SyncManager(driver);
   const player = await loadPlayer(cache);
   const screenCleanups = new Set<() => void>();
+  let bundledSeedPromise: Promise<void> | null = null;
 
   const app: App = {
     driver, auth, sync, cache, sfx, particles, settings, player,
     catalog: null, mode,
-    drivePickerConfig: mode === "google-drive" ? { apiKey: apiKey!, projectNumber: projectNumber! } : null,
-    driveRootFolderId: mode === "google-drive" ? storedDriveRootId : null,
-    storageWarning: googleConfigIsPartial
-      ? "Configuração Google incompleta. Preenche o Client ID, a chave da API e o número do projeto para ligar o Drive."
-      : undefined,
+    storageWarning: configResult.status === "partial" ? configResult.warning : undefined,
     async navigate(render) {
       for (const cleanup of screenCleanups) {
         try { cleanup(); } catch { /* a mudança de tela segue mesmo se uma limpeza falhar */ }
@@ -129,44 +144,36 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
       app.player = p;
       if (p) await savePlayer(cache, p);
     },
-    setDriveRootFolder(folderId) {
-      if (driver.kind !== "google-drive" || !driver.setRootFolderId) {
-        throw new Error("O Google Drive não está configurado.");
-      }
-      driver.setRootFolderId(folderId);
-      app.driveRootFolderId = driver.rootFolderId ?? null;
-      if (app.driveRootFolderId) localStorage.setItem(DRIVE_ROOT_KEY, app.driveRootFolderId);
+    async importQuestionPack(fileName, content) {
+      await importQuestionPack(driver, fileName, content);
+      app.catalog = await buildCatalog(driver);
     },
-    async importDriveQuestionPack(fileId, fileName) {
-      if (!(driver instanceof GoogleDriveDriver)) {
-        throw new Error("Liga o Google Drive antes de importar um pacote.");
+    async ensureBundledQuestionPacks() {
+      if (mode !== "firebase" || !auth?.currentUser) return;
+      if (!bundledSeedPromise) {
+        bundledSeedPromise = (async () => {
+          const packs = await loadBundledQuestionPacks();
+          await seedBundledQuestionPacks(driver, packs);
+          app.catalog = await buildCatalog(driver);
+        })().catch((error: unknown) => {
+          bundledSeedPromise = null;
+          throw error;
+        });
       }
-      if (!fileName.toLowerCase().endsWith(".json")) {
-        throw new Error("O ficheiro selecionado precisa terminar em .json.");
-      }
-      const content = await driver.readSelectedFile(fileId);
-      const validation = validateQuestionPackText(fileName, content);
-      if (!validation.ok) {
-        throw new Error(validation.errors.slice(0, 3).join(" · "));
-      }
-      const safeName = fileName.replaceAll("/", "_").replaceAll("\\", "_").trim();
-      if (!safeName || safeName.toLowerCase() === "manifest.json") {
-        throw new Error("Esse nome não pode ser usado como pacote de perguntas.");
-      }
-      const catalog = await buildCatalog(driver);
-      if (catalog.valid.some((entry) => entry.pack.packId === validation.packId)) {
-        throw new Error("Já existe um pacote com este packId no catálogo.");
-      }
-      if ((await driver.readFile("perguntas/" + safeName)) !== null) {
-        throw new Error("Já existe um ficheiro com esse nome no catálogo.");
-      }
-      await driver.writeFile("perguntas/" + safeName, content);
+      await bundledSeedPromise;
     },
     async refreshCatalog() {
       app.catalog = await buildCatalog(driver);
       return app.catalog;
     }
   };
+
+  if (mode === "firebase" && auth?.currentUser) {
+    try { await app.ensureBundledQuestionPacks(); }
+    catch (error) {
+      app.storageWarning = `Firebase ligado, mas não foi possível preparar os pacotes de exemplo: ${(error as Error).message}`;
+    }
+  }
 
   particles.quality = settings.quality;
   particles.enabled = !settings.reduceMotion &&

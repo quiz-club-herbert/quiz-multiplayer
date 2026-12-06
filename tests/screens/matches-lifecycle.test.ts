@@ -7,8 +7,9 @@ import { matchesScreen } from "../../src/screens/matches.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => { resolve = res; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 function emptyCatalog(): Catalog {
@@ -81,6 +82,30 @@ describe("matches screen lifecycle", () => {
 
     expect(cleanup).toBeTypeOf("function");
     expect(root.querySelector(".empty-state")).toBeNull();
+    expect(interval).not.toHaveBeenCalled();
+    expect(sync.subscribeOpenMatches).toHaveBeenCalledOnce();
+  });
+
+  it("does not toast or start polling when a fallback list fails after navigation", async () => {
+    const list = deferred<MatchManifest[]>();
+    const listStarted = deferred<void>();
+    const interval = vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>);
+    vi.stubGlobal("setInterval", interval);
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), () => {
+      listStarted.resolve();
+      return list.promise;
+    });
+    const root = document.createElement("div");
+
+    const screen = matchesScreen(root, app);
+    await listStarted.promise;
+    const cleanup = cleanups[0];
+    cleanup?.();
+    list.reject(new Error("Firestore unavailable"));
+    await screen;
+
+    expect(cleanup).toBeTypeOf("function");
+    expect(document.querySelector(".toast")).toBeNull();
     expect(interval).not.toHaveBeenCalled();
     expect(sync.subscribeOpenMatches).toHaveBeenCalledOnce();
   });

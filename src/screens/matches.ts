@@ -6,19 +6,68 @@ import { packsToMap } from "../repositories/questions.js";
 import { createManifest, newMatchId } from "../repositories/matches.js";
 import { gameScreen } from "./game.js";
 
+const MATCH_POLL_INTERVAL_MS = 10_000;
+const SYNC_ERROR_TOAST_COOLDOWN_MS = 30_000;
+
+function errorCode(error: Error): string | undefined {
+  const code = (error as Error & { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
+function isNonRetryableSyncError(error: Error): boolean {
+  const code = errorCode(error);
+  if (code === "resource-exhausted" || code === "quota-exceeded" || code === "permission-denied") {
+    return true;
+  }
+  const message = error.message.toLowerCase();
+  return message.includes("cota gratuita do firebase spark") ||
+    message.includes("firebase recusou esta operação");
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
 /** Tela de partidas abertas + criação + lobby. */
 export async function matchesScreen(root: HTMLElement, app: App) {
   let hasRealtimeUpdates = false;
   let active = true;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let unsubscribe: (() => void) | null = null;
-  app.registerScreenCleanup(() => {
-    active = false;
-    if (pollTimer) {
+  let subscriptionReady = false;
+  let pendingListenerError: Error | null = null;
+  let listenerFailed = false;
+  let fallbackMode = false;
+  let retryAllowed = true;
+  let lastSyncErrorToastAt = Number.NEGATIVE_INFINITY;
+  let fallbackSetup: Promise<void> | null = null;
+
+  function stopPolling() {
+    if (pollTimer !== null) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
-    unsubscribe?.();
+  }
+
+  function stopSubscription() {
+    const stop = unsubscribe;
+    unsubscribe = null;
+    if (stop) {
+      try { stop(); } catch { /* cleanup continues if the driver already stopped */ }
+    }
+  }
+
+  function reportSyncError(message: string) {
+    const now = Date.now();
+    if (now - lastSyncErrorToastAt < SYNC_ERROR_TOAST_COOLDOWN_MS) return;
+    lastSyncErrorToastAt = now;
+    toast(message);
+  }
+
+  app.registerScreenCleanup(() => {
+    active = false;
+    stopPolling();
+    stopSubscription();
   });
 
   root.append(el("header", { class: "page-heading" }, [
@@ -79,13 +128,52 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   }
 
   async function refreshList() {
-    if (!active) return;
+    if (!active || !retryAllowed) return;
     try {
       const matches = await app.sync.listOpenMatches();
-      if (active) renderMatches(matches);
+      if (active && retryAllowed) renderMatches(matches);
     } catch (error) {
-      if (active) toast(`Não foi possível carregar partidas: ${(error as Error).message}`);
+      if (!active) return;
+      const failure = asError(error);
+      reportSyncError(`Não foi possível carregar partidas: ${failure.message}`);
+      if (isNonRetryableSyncError(failure)) {
+        retryAllowed = false;
+        listenerFailed = true;
+        stopPolling();
+        stopSubscription();
+      }
     }
+  }
+
+  function startPollingFallback(): Promise<void> {
+    if (!active || !retryAllowed || fallbackMode) return Promise.resolve();
+    fallbackMode = true;
+    hasRealtimeUpdates = false;
+    return refreshList().then(() => {
+      if (active && retryAllowed && pollTimer === null) {
+        pollTimer = setInterval(() => void refreshList(), MATCH_POLL_INTERVAL_MS);
+      }
+    });
+  }
+
+  function handleListenerError(error: Error) {
+    if (!active || listenerFailed) return;
+    const failure = asError(error);
+    if (!subscriptionReady) {
+      pendingListenerError = failure;
+      return;
+    }
+
+    listenerFailed = true;
+    hasRealtimeUpdates = false;
+    stopSubscription();
+    reportSyncError(`A sincronização ao vivo falhou: ${failure.message}`);
+    if (isNonRetryableSyncError(failure)) {
+      retryAllowed = false;
+      stopPolling();
+      return;
+    }
+    fallbackSetup = startPollingFallback();
   }
 
   function matchRow(app: App, m: MatchManifest): HTMLElement {
@@ -130,15 +218,20 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   }
 
   unsubscribe = app.sync.subscribeOpenMatches(
-    renderMatches,
-    (error) => {
-      if (active) toast(`A sincronização ao vivo falhou: ${error.message}`);
-    }
+    (matches) => {
+      if (!listenerFailed) renderMatches(matches);
+    },
+    handleListenerError
   );
+  subscriptionReady = true;
   hasRealtimeUpdates = unsubscribe !== null;
-  if (!unsubscribe) {
-    await refreshList();
-    if (active) pollTimer = setInterval(() => void refreshList(), 10000);
+  if (pendingListenerError) {
+    const failure = pendingListenerError;
+    pendingListenerError = null;
+    handleListenerError(failure);
+    if (fallbackSetup) await fallbackSetup;
+  } else if (!unsubscribe) {
+    await startPollingFallback();
   }
 }
 

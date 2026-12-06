@@ -37,7 +37,7 @@ export interface StorageDriver {
   subscribeOpenMatches?(
     listener: (manifests: string[]) => void,
     onError?: (error: Error) => void
-  ): () => void;
+  ): (() => void) | null;
   /** ID da pasta raiz escolhida no Google Picker. */
   rootFolderId?: string;
   /** Define a pasta de grupo escolhida no Google Picker. */

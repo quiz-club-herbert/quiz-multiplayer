@@ -111,10 +111,16 @@ function pathMetadata(path: string) {
 function asError(error: unknown): Error {
   const value = error as { code?: string; message?: string } | null;
   if (value?.code === "resource-exhausted" || value?.code === "quota-exceeded") {
-    return new Error("A cota gratuita do Firebase Spark foi atingida. A sincronização está pausada sem cobrança e pode voltar quando a cota renovar.");
+    return Object.assign(
+      new Error("A cota gratuita do Firebase Spark foi atingida. A sincronização está pausada sem cobrança e pode voltar quando a cota renovar."),
+      { code: value.code }
+    );
   }
   if (value?.code === "permission-denied") {
-    return new Error("O Firebase recusou esta operação. Confirma que entraste com uma conta Google autorizada.");
+    return Object.assign(
+      new Error("O Firebase recusou esta operação. Confirma que entraste com uma conta Google autorizada."),
+      { code: value.code }
+    );
   }
   return error instanceof Error ? error : new Error(value?.message ?? String(error));
 }
@@ -248,7 +254,10 @@ export class FirebaseStorageDriver implements StorageDriver {
     }
   }
 
-  subscribeOpenMatches(listener: (manifests: string[]) => void, onError?: (error: Error) => void): () => void {
+  subscribeOpenMatches(
+    listener: (manifests: string[]) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
     try {
       return this.firestore.listenQuery(
         OPEN_MATCHES_COLLECTION,
@@ -260,7 +269,7 @@ export class FirebaseStorageDriver implements StorageDriver {
       );
     } catch (error) {
       onError?.(asError(error));
-      return () => undefined;
+      return null;
     }
   }
 }

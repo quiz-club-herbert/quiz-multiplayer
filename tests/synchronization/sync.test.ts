@@ -47,6 +47,8 @@ describe("protocolo descentralizado via StorageDriver", () => {
     publish([
       JSON.stringify(open),
       "not json",
+      JSON.stringify({ matchId: "manifest_incompleto", status: "open", title: "Sem estrutura" }),
+      JSON.stringify({ ...open, matchId: "manifest_roster_invalido", roster: [{ playerId: 7, displayName: "Inválido" }] }),
       JSON.stringify(inProgress),
       JSON.stringify(closed),
       JSON.stringify(open)
@@ -63,6 +65,22 @@ describe("protocolo descentralizado via StorageDriver", () => {
   it("returns null when the storage driver does not support realtime subscriptions", () => {
     const sync = new SyncManager(new MemoryStorageDriver());
     expect(sync.subscribeOpenMatches(vi.fn())).toBeNull();
+  });
+
+  it("reports synchronous realtime setup failures and returns null", () => {
+    const setupError = { message: "listener setup failed", code: "unavailable" };
+    const drive = Object.assign(new MemoryStorageDriver(), {
+      subscribeOpenMatches: vi.fn(() => { throw setupError; })
+    });
+    const onError = vi.fn();
+
+    const stop = new SyncManager(drive).subscribeOpenMatches(vi.fn(), onError);
+
+    expect(stop).toBeNull();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      message: "listener setup failed",
+      code: "unavailable"
+    }));
   });
 
   it("prefers indexed open-match manifests when the driver supports them", async () => {

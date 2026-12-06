@@ -16,14 +16,34 @@ function emptyCatalog(): Catalog {
   return { valid: [], invalid: [], conflicts: [] };
 }
 
+function openManifest(title: string): MatchManifest {
+  return {
+    schemaVersion: "1.0.0",
+    matchId: `partida_${title.toLowerCase().replaceAll(" ", "_")}`,
+    matchType: "individual",
+    title,
+    createdBy: "jogador_1",
+    createdAtIso: "2026-12-06T00:00:00.000Z",
+    roster: [],
+    rounds: [],
+    snapshotHash: "hash",
+    status: "open",
+    syncWindowMs: 120000
+  };
+}
+
 function makeApp(
   refreshCatalog: () => Promise<Catalog>,
-  listOpenMatches: () => Promise<MatchManifest[]>
+  listOpenMatches: () => Promise<MatchManifest[]>,
+  subscribeOpenMatches: (
+    listener: (matches: MatchManifest[]) => void,
+    onError?: (error: Error) => void
+  ) => (() => void) | null = () => null
 ) {
   const cleanups: Array<() => void> = [];
   const sync = {
     listOpenMatches: vi.fn(listOpenMatches),
-    subscribeOpenMatches: vi.fn(() => null),
+    subscribeOpenMatches: vi.fn(subscribeOpenMatches),
     joinMatch: vi.fn()
   };
   const app = {
@@ -108,5 +128,116 @@ describe("matches screen lifecycle", () => {
     expect(document.querySelector(".toast")).toBeNull();
     expect(interval).not.toHaveBeenCalled();
     expect(sync.subscribeOpenMatches).toHaveBeenCalledOnce();
+  });
+
+  it("renders live matches without reads and unsubscribes on navigation", async () => {
+    let publish!: (matches: MatchManifest[]) => void;
+    const unsubscribe = vi.fn();
+    const interval = vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>);
+    vi.stubGlobal("setInterval", interval);
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), async () => [],
+      (listener) => { publish = listener; return unsubscribe; });
+    const root = document.createElement("div");
+    const screen = matchesScreen(root, app);
+    await screen;
+
+    publish([openManifest("Ao Vivo")]);
+    expect(root.querySelector(".match-title")?.textContent).toBe("Ao Vivo");
+    expect(sync.listOpenMatches).not.toHaveBeenCalled();
+    expect(interval).not.toHaveBeenCalled();
+
+    cleanups[0]();
+    publish([openManifest("Tarde Demais")]);
+    expect(root.querySelector(".match-title")?.textContent).toBe("Ao Vivo");
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("switches to polling after a transient live-listener error", async () => {
+    let reportError!: (error: Error) => void;
+    const unsubscribe = vi.fn();
+    let intervalCallback!: () => void;
+    const interval = vi.fn((callback: TimerHandler, delay?: number) => {
+      if (typeof callback === "function") intervalCallback = callback as () => void;
+      return 1 as unknown as ReturnType<typeof setInterval>;
+    });
+    vi.stubGlobal("setInterval", interval);
+    const readStarted = deferred<void>();
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), async () => {
+      readStarted.resolve();
+      return [openManifest("Recuperada")];
+    }, (_listener, onError) => {
+      reportError = onError!;
+      return unsubscribe;
+    });
+    const root = document.createElement("div");
+    await matchesScreen(root, app);
+
+    reportError(Object.assign(new Error("Rede instável"), { code: "unavailable" }));
+    await readStarted.promise;
+    await Promise.resolve();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(interval).toHaveBeenCalledWith(expect.any(Function), 10000);
+    expect(sync.listOpenMatches).toHaveBeenCalledOnce();
+    expect(root.querySelector(".match-title")?.textContent).toBe("Recuperada");
+
+    intervalCallback();
+    expect(sync.listOpenMatches).toHaveBeenCalledTimes(2);
+    reportError(Object.assign(new Error("Outra falha"), { code: "unavailable" }));
+    expect(interval).toHaveBeenCalledOnce();
+    expect(sync.listOpenMatches).toHaveBeenCalledTimes(2);
+    cleanups[0]();
+  });
+
+  it.each([
+    ["Spark quota", "resource-exhausted"],
+    ["permissão negada", "permission-denied"]
+  ])("does not poll after %s listener errors", async (_label, code) => {
+    let reportError!: (error: Error) => void;
+    const unsubscribe = vi.fn();
+    const interval = vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>);
+    vi.stubGlobal("setInterval", interval);
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), async () => [],
+      (_listener, onError) => { reportError = onError!; return unsubscribe; });
+    const root = document.createElement("div");
+    await matchesScreen(root, app);
+
+    reportError(Object.assign(new Error("Limite do Firebase"), { code }));
+    await Promise.resolve();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(sync.listOpenMatches).not.toHaveBeenCalled();
+    expect(interval).not.toHaveBeenCalled();
+    expect(document.querySelector(".toast")?.textContent).toContain("Limite do Firebase");
+    cleanups[0]();
+  });
+
+  it("throttles repeated read-error toasts while polling", async () => {
+    let reportError!: (error: Error) => void;
+    let intervalCallback!: () => void;
+    const interval = vi.fn((callback: TimerHandler) => {
+      if (typeof callback === "function") intervalCallback = callback as () => void;
+      return 1 as unknown as ReturnType<typeof setInterval>;
+    });
+    const timeout = vi.fn(() => 1 as unknown as ReturnType<typeof setTimeout>);
+    vi.stubGlobal("setInterval", interval);
+    vi.stubGlobal("setTimeout", timeout);
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), async () => {
+      throw new Error("read unavailable");
+    }, (_listener, onError) => { reportError = onError!; return vi.fn(); });
+    const root = document.createElement("div");
+    await matchesScreen(root, app);
+
+    reportError(Object.assign(new Error("listener unavailable"), { code: "unavailable" }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sync.listOpenMatches).toHaveBeenCalledOnce();
+    expect(interval).toHaveBeenCalledOnce();
+    expect(timeout).toHaveBeenCalledOnce();
+
+    intervalCallback();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sync.listOpenMatches).toHaveBeenCalledTimes(2);
+    expect(timeout).toHaveBeenCalledOnce();
+    cleanups[0]();
   });
 });

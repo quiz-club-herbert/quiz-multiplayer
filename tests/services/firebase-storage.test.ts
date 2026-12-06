@@ -106,8 +106,25 @@ describe("FirebaseStorageDriver", () => {
     const unsubscribe = driver.subscribeOpenMatches(receive);
     gateway.listener!.next([{ id: "m_2", data: { manifest: "{\"matchId\":\"m_2\"}" } }]);
     expect(receive).toHaveBeenCalledWith(["{\"matchId\":\"m_2\"}"]);
-    unsubscribe();
+    unsubscribe?.();
     expect(gateway.listener).toBeUndefined();
+  });
+
+  it("returns null and reports a synchronous listener setup failure", () => {
+    const gateway = new FakeFirestoreGateway();
+    gateway.listenQuery = () => {
+      throw Object.assign(new Error("quota"), { code: "resource-exhausted" });
+    };
+    const driver = new FirebaseStorageDriver(gateway);
+    const onError = vi.fn();
+
+    const unsubscribe = driver.subscribeOpenMatches(vi.fn(), onError);
+
+    expect(unsubscribe).toBeNull();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      code: "resource-exhausted",
+      message: expect.stringMatching(/cota gratuita.*Spark.*sem cobran[cç]a/i)
+    }));
   });
 
   it("explains Spark quota pauses without suggesting billing and does not support deletes", async () => {

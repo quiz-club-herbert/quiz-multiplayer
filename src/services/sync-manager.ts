@@ -5,6 +5,17 @@ import type { StorageDriver } from "./storage-driver.js";
 import { computeRanking } from "../core/ranking-engine.js";
 import { snapshotHash } from "../core/question-engine.js";
 
+function asError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  if (error && typeof error === "object") {
+    const value = error as { message?: unknown; code?: unknown };
+    const normalized = new Error(typeof value.message === "string" ? value.message : String(error));
+    if (typeof value.code === "string") Object.assign(normalized, { code: value.code });
+    return normalized;
+  }
+  return new Error(String(error));
+}
+
 /**
  * Protocolo descentralizado (secao 12): manifesto imutavel, registros
  * individuais cumulativos com revision, fila de sincronizacao, prazo de
@@ -16,14 +27,35 @@ export class SyncManager {
 
   private matchPath(matchId: string) { return `partidas/${matchId}`; }
 
+  private isOpenMatchManifest(value: unknown): value is MatchManifest {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const manifest = value as Record<string, unknown>;
+    if (typeof manifest.matchId !== "string" || !manifest.matchId.trim() ||
+        typeof manifest.title !== "string" || !manifest.title.trim() ||
+        (manifest.status !== "open" && manifest.status !== "in_progress") ||
+        (manifest.matchType !== "individual" && manifest.matchType !== "teams") ||
+        !Array.isArray(manifest.roster) || !Array.isArray(manifest.rounds)) return false;
+
+    return manifest.roster.every((member: unknown) => {
+      if (!member || typeof member !== "object" || Array.isArray(member)) return false;
+      const rosterMember = member as Record<string, unknown>;
+      return typeof rosterMember.playerId === "string" && !!rosterMember.playerId.trim() &&
+        typeof rosterMember.displayName === "string" && !!rosterMember.displayName.trim() &&
+        (rosterMember.avatarId === undefined ||
+          (typeof rosterMember.avatarId === "string" && !!rosterMember.avatarId.trim())) &&
+        (rosterMember.team === undefined ||
+          (typeof rosterMember.team === "string" && !!rosterMember.team.trim()));
+    });
+  }
+
   private parseOpenMatchManifests(contents: string[]): MatchManifest[] {
     const manifests: MatchManifest[] = [];
     const seen = new Set<string>();
     for (const content of contents) {
       try {
-        const manifest = JSON.parse(content) as MatchManifest;
-        if ((manifest.status === "open" || manifest.status === "in_progress") &&
-            typeof manifest.matchId === "string" && !seen.has(manifest.matchId)) {
+        const parsed: unknown = JSON.parse(content);
+        if (this.isOpenMatchManifest(parsed) && !seen.has(parsed.matchId)) {
+          const manifest = parsed;
           seen.add(manifest.matchId);
           manifests.push(manifest);
         }
@@ -72,10 +104,15 @@ export class SyncManager {
     onError?: (error: Error) => void
   ): (() => void) | null {
     if (!this.drive.subscribeOpenMatches) return null;
-    return this.drive.subscribeOpenMatches(
-      (contents) => listener(this.parseOpenMatchManifests(contents)),
-      onError
-    );
+    try {
+      return this.drive.subscribeOpenMatches(
+        (contents) => listener(this.parseOpenMatchManifests(contents)),
+        onError
+      );
+    } catch (error) {
+      onError?.(asError(error));
+      return null;
+    }
   }
 
   async loadMatch(matchId: string): Promise<{ manifest: MatchManifest; snapshot: Snapshot } | null> {

@@ -1,94 +1,35 @@
-# Publicar no GitHub Pages
+# GitHub Pages — Quiz Club
 
-O site é estático. O workflow `.github/workflows/deploy.yml` valida os pacotes,
-executa testes e smoke test, constrói `dist/` e publica pelo GitHub Pages.
-Para usar GitHub Free sem cobrança, mantenha o repositório público. O Pages
-requer repositório público no GitHub Free e os runners padrão de Actions são
-gratuitos para repositórios públicos. Veja a documentação oficial de
-[GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)
-e [Actions em repositórios públicos](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).
+## Publicação feita
 
-## 1. Criar ou preparar o repositório
+O repositório público é [quiz-club-herbert/quiz-multiplayer](https://github.com/quiz-club-herbert/quiz-multiplayer), o branch padrão é `main` e o GitHub Pages usa a origem **GitHub Actions**. A URL é [https://quiz-club-herbert.github.io/quiz-multiplayer/](https://quiz-club-herbert.github.io/quiz-multiplayer/).
 
-1. Crie ou use um repositório público chamado `quiz-multiplayer`.
-2. No computador do projeto, associe a pasta ao repositório e envie o branch
-   `main`:
+O workflow `.github/workflows/deploy.yml` executa testes, valida os pacotes, constrói o site, faz smoke test em navegador e publica `dist/`. O primeiro deploy terminou com sucesso. Sem variáveis Firebase no repositório, o site abre em modo de demonstração e não partilha partidas.
 
-   ```bash
-   git remote add origin https://github.com/SEU_USUARIO/quiz-multiplayer.git
-   git branch -M main
-   git push -u origin main
-   ```
+## Atualizar o site
 
-Não envie `.env`, tokens, client secrets, chaves de service account nem pacotes
-privados. O `.gitignore` ignora `.env`.
+Faça alterações na pasta do projeto, crie um commit e envie para `main`:
 
-## 2. Ativar a publicação automática
-
-No repositório, abra **Settings → Pages** e escolha **GitHub Actions** como
-origem. Cada envio para `main` executa verificações e publica uma versão nova.
-Também é possível iniciar o workflow em **Actions → Deploy Quiz Club to GitHub
-Pages → Run workflow**.
-
-O endereço será:
-
-```text
-https://SEU_USUARIO.github.io/quiz-multiplayer/
+```bash
+git add .
+git commit -m "descreva a alteração"
+git push origin main
 ```
 
-O Vite usa caminhos relativos, por isso o jogo e as imagens funcionam no
-subdiretório do projeto.
+A publicação começa automaticamente. Acompanhe **Actions → Deploy Quiz Club to GitHub Pages**. O build atual usa Node 22 e os runners padrão de Actions; o repositório é público para manter Pages e Actions sem cobrança no GitHub Free.
 
-## 3. Ligar o Firebase Spark já existente
+## Firebase ainda não está ligado ao Pages
 
-Use o projeto Firebase **`quiz-club-516904`** (número `516904`) e mantenha-o no
-plano **Spark**. Siga [FIREBASE_SETUP.md](FIREBASE_SETUP.md) para ativar Google
-Authentication, criar o Firestore padrão e publicar `firestore.rules`. Não ligue
-uma conta de faturação, adicione cartão, aceite trial ou mude para Blaze. Se
-algum fluxo pedir isso, pare sem continuar.
+O site publicado continua em demonstração. Não adicione as variáveis `VITE_FIREBASE_*` até o acesso por convidados, criação de utilizadores, mudança de senha e redefinição administrativa estarem configurados e as regras do Firestore estarem fechadas para outros utilizadores.
 
-No Firebase Authentication, autorize o domínio `SEU_USUARIO.github.io`. A origem
-não inclui `/quiz-multiplayer/`; para testar localmente, autorize também
-`localhost`.
+O projeto Firebase `quiz-club-516904` permanece no Spark. Não ative faturação, cartão, trial ou Blaze. Veja [docs/FIREBASE_SETUP.md](FIREBASE_SETUP.md) para o estado atual do Firebase e por que a configuração de login ainda está pendente.
 
-## 4. Configurar as variáveis públicas do build
+## Segurança do repositório
 
-No repositório, abra **Settings → Secrets and variables → Actions → Variables**
-e adicione estas quatro *repository variables* da aplicação Web Firebase:
+A configuração Firebase Web (`VITE_FIREBASE_*`) é entregue ao navegador e deve ser tratada como pública. As regras do Firestore controlam o acesso real. Não envie `.env`, chaves privadas de service account, tokens ou outras credenciais. O `.gitignore` ignora `.env`.
 
-- `VITE_FIREBASE_API_KEY`
-- `VITE_FIREBASE_AUTH_DOMAIN`
-- `VITE_FIREBASE_PROJECT_ID`
-- `VITE_FIREBASE_APP_ID`
+## Limites gratuitos
 
-Os valores `VITE_FIREBASE_*` são públicos e ficarão no JavaScript do site. O
-workflow usa `vars.*` e não precisa de GitHub Secrets. Não adicione tokens,
-client secrets ou credenciais de service account.
+O Pages e os runners padrão de GitHub Actions são gratuitos para este repositório público. O Firebase continua no Spark; se uma quota encerrar o serviço, espere a renovação em vez de mudar o projeto para Blaze. Consulte as [quotas atuais do Firestore](https://firebase.google.com/docs/firestore/quotas).
 
-Depois de salvar ou alterar as variáveis, execute o workflow novamente para
-reconstruir o site. Sem variáveis, o site publica em **Modo demonstração** e
-guarda os dados somente no navegador; configuração parcial também permanece
-local e mostra uma indicação dos valores que faltam.
-
-## 5. Confirmar a publicação e o multiplayer
-
-- Confirme que o workflow terminou com sucesso e abra a URL do Pages em
-  computador e telefone.
-- Entre com Google e confirme que aparece **Firebase ativo**.
-- Use uma segunda conta Google noutro navegador para confirmar que ela vê a
-  partida, consegue entrar e sincroniza o resultado.
-- Se o site abrir em modo de demonstração, reveja as quatro variáveis do build.
-  Se houver erro de acesso, reveja os domínios autorizados e as regras Firestore.
-
-Qualquer conta Google que consiga autenticar-se no app pode ler e alterar os
-dados partilhados. Convide apenas o grupo pretendido e não use o banco para dados
-privados.
-
-## 6. Limites do modo gratuito
-
-GitHub Pages e os runners padrão de GitHub Actions são gratuitos para este
-repositório público. O Firebase continua no plano Spark: quando uma quota do
-Firestore se esgota, a sincronização pode pausar até a quota renovar, sem
-cobrança automática. Não habilite faturação para tentar ultrapassar o limite.
-Consulte [FIREBASE_SETUP.md](FIREBASE_SETUP.md) para as quotas atuais e os
-respectivos links oficiais.
+Mais informações: [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site) e [runners de Actions para repositórios públicos](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).

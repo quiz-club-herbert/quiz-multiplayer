@@ -6,13 +6,15 @@ export interface MemberAccount {
 
 export class FirebaseAdminApiClient {
   private readonly baseUrl: string;
+  private readonly fetcher: typeof fetch;
 
   constructor(
     baseUrl: string,
     private readonly tokenProvider: () => Promise<string>,
-    private readonly fetcher: typeof fetch = fetch
+    fetcher: typeof fetch = fetch
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.fetcher = fetcher.bind(globalThis);
   }
 
   listMembers(): Promise<MemberAccount[]> {

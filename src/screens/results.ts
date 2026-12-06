@@ -132,7 +132,7 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
 
   async function manuallyRefresh() {
     try {
-      await refresh();
+      if (!await refresh()) stopPolling();
     } catch (error) {
       if (!active) return;
       const message = error instanceof Error ? error.message : String(error);

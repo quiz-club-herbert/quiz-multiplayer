@@ -90,6 +90,23 @@ describe("results screen polling lifecycle", () => {
     expect(root.textContent).toContain("falha de rede");
   });
 
+  it("stops automatic polling when a manual refresh finds a definitive ranking", async () => {
+    vi.useFakeTimers();
+    const { app, sync } = makeApp(true);
+    const root = document.createElement("div");
+
+    await resultsScreen(root, app, "partida_resultados");
+    sync.consolidate.mockResolvedValueOnce({
+      ranking: [], teams: [], provisional: false, pendingPlayers: []
+    });
+    root.querySelectorAll("button")[1].click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(15000);
+
+    expect(sync.consolidate).toHaveBeenCalledTimes(2);
+  });
+
   it("clears its timer when the user leaves the results screen", async () => {
     vi.useFakeTimers();
     const { app, cleanups, sync } = makeApp(true);

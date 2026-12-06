@@ -16,7 +16,7 @@ git commit -m "descreva a alteração"
 git push origin main
 ```
 
-A publicação começa automaticamente. Acompanhe **Actions → Deploy Quiz Club to GitHub Pages**. O build atual usa Node 22 e os runners padrão de Actions; o repositório é público para manter Pages e Actions sem cobrança no GitHub Free.
+A publicação começa automaticamente. Acompanhe **Actions → Deploy Quiz Club to GitHub Pages**. O build atual usa Node 24 e Java 21 para o emulador local do Firestore. Os runners padrão de Actions são gratuitos para este repositório público no GitHub Free.
 
 ## Firebase ainda não está ligado ao Pages
 

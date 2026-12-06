@@ -72,4 +72,21 @@ describe("admin account Worker access control", () => {
     expect(result).toEqual({ uid: "member-2", username: "ana" });
     expect(JSON.stringify(result)).not.toContain("secure-password-123");
   });
+
+  it("returns a client error for invalid member credentials", async () => {
+    const { handler, services } = makeHandler(true);
+    const response = await handler(new Request("https://worker.test/admin/members", {
+      method: "POST",
+      headers: {
+        origin: "https://quiz-club-herbert.github.io",
+        authorization: "Bearer owner-token",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ username: "bad/name", password: "secure-password-123" })
+    }), env);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid-username" });
+    expect(services.createMember).not.toHaveBeenCalled();
+  });
 });

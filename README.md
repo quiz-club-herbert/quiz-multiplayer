@@ -21,7 +21,10 @@ Sem as quatro variáveis Firebase, o app usa os pacotes de exemplo e guarda os d
 
 ## Verificações
 
+`npm run test:rules` inicia o emulador local do Firestore com um projeto `demo-`; precisa de Java 21 e não se liga ao Firebase publicado.
+
     npm test
+    npm run test:rules
     npm run validate:questions -- public/packs/
     npm run build
     npm run smoke:ui

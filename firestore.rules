@@ -20,6 +20,31 @@ service cloud.firestore {
       return isAdmin() || isActiveMember();
     }
 
+    function validFile(fileId) {
+      return request.resource.data.keys().hasOnly([
+          'id', 'path', 'name', 'content', 'parentPath', 'modifiedTime', 'ancestors'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id', 'path', 'name', 'content', 'parentPath', 'modifiedTime', 'ancestors'
+        ])
+        && request.resource.data.id == fileId
+        && request.resource.data.path is string
+        && request.resource.data.name is string
+        && request.resource.data.content is string
+        && request.resource.data.content.size() <= 921600
+        && request.resource.data.parentPath is string
+        && request.resource.data.modifiedTime is string
+        && request.resource.data.ancestors is list;
+    }
+
+    function isMemberMatchFile(fileId, data) {
+      return fileId.matches('^partidas%2F.*')
+        && data.path.matches('^partidas/.*')
+        && (data.parentPath == 'partidas' || data.parentPath.matches('^partidas/.*'))
+        && data.ancestors.hasAll(['partidas'])
+        && !data.ancestors.hasAny(['perguntas']);
+    }
+
     match /members/{uid} {
       allow get: if isAdmin() || (
         request.auth != null
@@ -34,22 +59,14 @@ service cloud.firestore {
 
     match /files/{fileId} {
       allow read: if canPlay();
-      allow create, update: if canPlay()
-        && request.resource.data.keys().hasOnly([
-          'id', 'path', 'name', 'content', 'parentPath', 'modifiedTime', 'ancestors'
-        ])
-        && request.resource.data.keys().hasAll([
-          'id', 'path', 'name', 'content', 'parentPath', 'modifiedTime', 'ancestors'
-        ])
-        && request.resource.data.id == fileId
-        && request.resource.data.path is string
-        && request.resource.data.name is string
-        && request.resource.data.content is string
-        && request.resource.data.content.size() <= 921600
-        && request.resource.data.parentPath is string
-        && request.resource.data.modifiedTime is string
-        && request.resource.data.ancestors is list
-        && (isAdmin() || request.resource.data.path.matches('^partidas/.*'));
+      allow create: if validFile(fileId)
+        && (isAdmin() || (isActiveMember() && isMemberMatchFile(fileId, request.resource.data)));
+      allow update: if validFile(fileId)
+        && (isAdmin() || (
+          isActiveMember()
+          && request.resource.data.path == resource.data.path
+          && isMemberMatchFile(fileId, request.resource.data)
+        ));
       allow delete: if false;
     }
 

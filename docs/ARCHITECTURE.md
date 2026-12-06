@@ -75,7 +75,7 @@ src/
 
 | Modo | Quando | Driver |
 |---|---|---|
-| `google-drive` | `VITE_GOOGLE_CLIENT_ID` + `VITE_DRIVE_ROOT_FOLDER_ID` configurados | `GoogleDriveDriver` |
+| `google-drive` | `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_API_KEY` e `VITE_GOOGLE_PROJECT_NUMBER` configurados; pasta escolhida pelo Picker | `GoogleDriveDriver` |
 | `local-sim` | padrão (dev/demo/GitHub Pages sem credenciais) | `LocalSimDriver` (localStorage) |
 
 ## Segurança e falhas

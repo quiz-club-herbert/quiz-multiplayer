@@ -65,8 +65,14 @@ export class SyncManager {
   async joinMatch(manifest: MatchManifest, player: PlayerFile): Promise<MatchManifest> {
     const already = manifest.roster.some((r) => r.playerId === player.playerId);
     const roster = already
-      ? manifest.roster
-      : [...manifest.roster, { playerId: player.playerId, displayName: player.displayName }];
+      ? manifest.roster.map((member) => member.playerId === player.playerId
+        ? { ...member, displayName: player.displayName, avatarId: player.avatarId }
+        : member)
+      : [...manifest.roster, {
+          playerId: player.playerId,
+          displayName: player.displayName,
+          avatarId: player.avatarId
+        }];
     const updated: MatchManifest = { ...manifest, roster };
     await this.drive.writeFile(
       `${this.matchPath(updated.matchId)}/participantes/jogador_${player.playerId.replace(/^jogador_/, "")}.json`,

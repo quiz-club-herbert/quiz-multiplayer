@@ -1,55 +1,54 @@
-# Quiz Multiplayer 🎮
+# Quiz Club — Multiplayer 2.0
 
-Jogo de quiz competitivo para grupos de confiança, 100% cliente (navegador),
-com sincronização descentralizada via Google Drive — sem servidor próprio.
+Quiz de velocidade para grupos de amigos. Escolha um avatar, monte uma partida
+com várias rodadas e veja o ranking final. O motor continua a medir a resposta
+no dispositivo de cada jogador; quando configurado, o Google Drive sincroniza
+as partidas sem servidor próprio.
 
-**Especificação completa:** `PLANO_TECNICO_QUIZ_MULTIPLAYER.md` (briefing do produto).
-**Meta de implementação:** `GOAL.md` · **Docs:** `docs/`
+## Rodar localmente
 
-## Rodar localmente (modo simulação, sem Google)
+    npm ci
+    npm run dev
 
-```bash
-npm install
-npm run dev        # abre em http://localhost:5173 — já com 2 pacotes de exemplo
-```
+Abra http://localhost:5173. Sem credenciais Google, o app usa dois pacotes de
+exemplo e guarda os resultados no próprio navegador.
 
-## Testes e qualidade
+## Verificações
 
-```bash
-npm test           # 32 testes: validação, pontuação, timing, sync, multiplayer
-npm run build      # typecheck + bundle estático em dist/
-npm run validate:questions -- public/packs/   # valida pacotes JSON
-```
+    npm test
+    npm run validate:questions -- public/packs/
+    npm run build
+    npm run smoke:ui
 
-## Usar com Google Drive real
+## Google Drive
 
-Veja `docs/GOOGLE_DRIVE_SETUP.md`. Resumo: crie OAuth Client ID, copie o ID da
-pasta raiz do Drive e preencha o `.env` (modelo em `.env.example`).
+Veja [docs/GOOGLE_DRIVE_SETUP.md](docs/GOOGLE_DRIVE_SETUP.md). O primeiro acesso
+com credenciais pede login e a escolha da pasta do grupo pelo Google Picker. Os
+pacotes JSON podem ser importados pela tela de Administração.
+Antes de usar com o grupo, faça o teste com duas contas Google descrito no guia.
 
-## Como funciona a competição
+## Publicar no GitHub Pages
 
-Cada jogador cronometra a resposta NO PRÓPRIO DISPOSITIVO (da pergunta visível
-até o clique). O Drive apenas troca arquivos (manifesto, snapshot, resultados).
-A consolidação roda em qualquer cliente com algoritmo determinístico: +1 ponto
-para a resposta correta mais rápida de cada questão; empates exatos em ms recebem
-+1 cada; a correção é sempre recalculada pelo snapshot (o campo `correct` do
-arquivo é ignorado na pontuação).
+Veja [docs/GITHUB_PAGES_SETUP.md](docs/GITHUB_PAGES_SETUP.md). O workflow do
+GitHub Actions valida os pacotes, executa os testes e o smoke test, constrói o
+site e publica a pasta dist/.
 
-## Estrutura
+## Avatares
 
-```
-src/core/        → motores puros (questão, timer, pontuação, ranking, jogo)
-src/services/    → storage (Drive real + simuladores), sync, validação, cache
-src/screens/     → telas (home, partidas, jogo, resultados, admin)
-public/schemas/  → contratos JSON oficiais (publicar também no Drive)
-public/packs/    → pacotes de demonstração
-docs/            → INSTRUCOES_IA, ARCHITECTURE, GOOGLE_DRIVE_SETUP, ADMIN_GUIDE
-tests/           → validação, pontuação, sincronização, timing, multiplayer
-```
+Os dez retratos estáticos ficam em public/avatars/. Foram gerados localmente
+com os modelos Qwen já instalados no ComfyUI; nenhum peso de modelo é baixado
+quando se executa ou publica o jogo. Para regenerar no computador original:
 
-## Acessibilidade e desempenho
+    node scripts/generate-avatars-comfy.mjs
 
-- Teclado: `1–4` (múltipla escolha), `V`/`F` (verdadeiro/falso), `Enter`/`Espaço` (avançar).
-- `prefers-reduced-motion` respeitado + ajuste manual nas configurações.
-- Qualidades visuais Ultra / Normal / Desempenho — mesmas regras, tempo e pontuação.
-- Funciona em Chrome/Edge sem privilégios administrativos; sem instalação.
+## Regras do jogo
+
+Cada jogador cronometra a resposta no próprio dispositivo, do momento em que a
+pergunta fica visível até à seleção. A consolidação é determinística: +1 ponto
+para a resposta correta mais rápida por questão; empates exatos em milissegundos
+recebem +1 cada. O campo correct do ficheiro de resultado não determina a
+pontuação; a correção é recalculada com o snapshot da partida.
+
+Atalhos: 1–4 para alternativas, V/F para verdadeiro/falso e Enter/Espaço para
+avançar. A interface respeita redução de movimento e oferece níveis de
+qualidade visual.

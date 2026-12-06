@@ -21,8 +21,12 @@ export interface StorageDriver {
   /** Cria ou sobrescreve (versionamento por revision fica na aplicação). */
   writeFile(path: string, content: string): Promise<StoredFile>;
   deleteFile(path: string): Promise<void>;
-  /** ID da pasta raiz configurada no ambiente do jogo (seção 3). */
+  /** ID da pasta raiz escolhida no Google Picker. */
   rootFolderId?: string;
+  /** Define a pasta de grupo escolhida no Google Picker. */
+  setRootFolderId?(folderId: string): void;
+  /** Reads one file explicitly opened through a connected file picker. */
+  readSelectedFile?(fileId: string): Promise<string>;
 }
 
 /** Implementação em memória — usada nos testes e como fallback seguro. */

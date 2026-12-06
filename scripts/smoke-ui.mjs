@@ -5,12 +5,14 @@
  * Uso: node scripts/smoke-ui.mjs  (precisa de dist/ construído)
  */
 import { createServer } from "node:http";
-import { readFile, stat } from "node:fs/promises";
-import { join, extname } from "node:path";
+import { mkdir, readFile, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join, extname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const DIST = new URL("../dist/", import.meta.url).pathname.replace(/^\//, "");
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp" };
 
 const server = createServer(async (req, res) => {
   try {
@@ -28,8 +30,34 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.listen(4599, r));
 console.log("servidor de teste em http://localhost:4599");
 
-const browser = await chromium.launch();
+const installedBrowser = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ??
+  (process.platform === "win32"
+    ? [
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+      ].find((candidate) => existsSync(candidate))
+    : undefined);
+const browser = await chromium.launch(installedBrowser ? { executablePath: installedBrowser } : {});
 const page = await browser.newPage();
+const reviewDir = process.env.QUIZ_REVIEW_CAPTURE_DIR ? resolve(process.env.QUIZ_REVIEW_CAPTURE_DIR) : null;
+if (reviewDir) await mkdir(reviewDir, { recursive: true });
+async function captureResponsive(name) {
+  const viewport = page.viewportSize() ?? { width: 1280, height: 900 };
+  if (reviewDir) {
+    await page.waitForTimeout(650);
+    await page.screenshot({ path: join(reviewDir, name + "-desktop.png"), fullPage: true });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const horizontalOverflow = await page.evaluate(() =>
+    document.documentElement.scrollWidth > window.innerWidth
+  );
+  if (reviewDir) {
+    await page.screenshot({ path: join(reviewDir, name + "-mobile.png"), fullPage: true });
+  }
+  await page.setViewportSize(viewport);
+  if (horizontalOverflow) throw new Error("há conteúdo horizontal fora do ecrã móvel");
+}
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -41,19 +69,39 @@ const step = async (name, fn) => {
 
 await step("carregar página inicial", async () => {
   await page.goto("http://localhost:4599/");
-  await page.waitForSelector("h1.logo", { timeout: 10000 });
+  await page.waitForSelector(".welcome-hero .hero-title", { timeout: 10000 });
+  const avatars = page.locator(".avatar-option-image");
+  if (await avatars.count() !== 10) throw new Error("o elenco não mostra os dez avatares");
+  await avatars.evaluateAll((images) => images.forEach((image) => { image.loading = "eager"; }));
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll(".avatar-option-image")];
+    return images.length === 10 && images.every((image) => image.complete && image.naturalWidth > 0);
+  }, null, { timeout: 10000 });
+  await captureResponsive("profile");
+});
+
+await step("respeitar movimento reduzido", async () => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const duration = await page.locator(".hero-mascot").evaluate((image) =>
+    getComputedStyle(image).animationDuration.split(",")[0].trim()
+  );
+  const durationMs = duration.endsWith("ms") ? parseFloat(duration) : parseFloat(duration) * 1000;
+  if (durationMs > 0.1) throw new Error("a animação continua ativa com movimento reduzido");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
 });
 
 await step("criar perfil", async () => {
-  await page.fill('input[placeholder="Seu nome no jogo"]', "Jogador Teste");
+  await page.fill('input[aria-label="Nome do jogador"]', "Jogador Teste");
   await page.click("text=Entrar no Quiz");
   await page.waitForSelector("text=Jogar / Partidas", { timeout: 5000 });
+  await captureResponsive("dashboard");
 });
 
 await step("abrir tela de partidas", async () => {
   await page.click("text=Jogar / Partidas");
-  await page.waitForSelector("text=➕ Criar partida", { timeout: 5000 });
+  await page.waitForSelector(".match-form-card h2", { timeout: 5000 });
   await page.waitForSelector("text=Partidas abertas", { timeout: 5000 });
+  await captureResponsive("matches");
 });
 
 await step("publicar partida de teste", async () => {
@@ -75,11 +123,19 @@ await step("aguardar contagem regressiva e questão", async () => {
   await page.waitForSelector(".option-btn", { timeout: 10000 });
 });
 
-await step("responder via teclado (1) e ver feedback", async () => {
-  await page.keyboard.press("1");
+await step("responder via teclado e ver feedback", async () => {
+  const key = await page.locator(".option-btn .key-hint").first().textContent();
+  if (!key) throw new Error("tecla de resposta não encontrada");
+  await page.keyboard.press(key.trim());
   await page.waitForSelector(".feedback-banner", { timeout: 5000 });
   const txt = await page.textContent(".feedback-banner");
-  if (!/acertou|incorreta/.test(txt ?? "")) throw new Error(`feedback inesperado: ${txt}`);
+  const state = await page.locator(".feedback-banner").evaluate((el) =>
+    el.classList.contains("good") || el.classList.contains("bad")
+  );
+  if (!state || !/acertaste|quase|tempo esgotado/i.test(txt ?? "")) {
+    throw new Error("feedback inesperado: " + txt);
+  }
+  await captureResponsive("game-feedback");
 });
 
 await step("avançar e concluir a rodada", async () => {
@@ -88,15 +144,16 @@ await step("avançar e concluir a rodada", async () => {
     if (next && await next.isVisible()) { await next.click(); await page.waitForTimeout(300); }
     const opt = await page.$(".option-btn:not([disabled])");
     if (opt) { await opt.click(); await page.waitForTimeout(300); }
-    const done = await page.$("text=RESULTADOS");
+    const done = await page.$("text=Pontuação oficial");
     if (done) break;
     await page.waitForTimeout(400);
   }
-  await page.waitForSelector("text=RESULTADOS", { timeout: 15000 });
+  await page.waitForSelector("text=Pontuação oficial", { timeout: 15000 });
 });
 
 await step("ranking exibido", async () => {
   await page.waitForSelector("text=Pontuação oficial", { timeout: 5000 });
+  await captureResponsive("results");
 });
 
 const realErrors = errors.filter((e) => !/favicon|DevTools/i.test(e));

@@ -1,63 +1,77 @@
 # Configuração do Google Drive
 
-## 1. Criar o projeto no Google Cloud
+O Quiz Club usa o Google Identity Services para iniciar sessão e o Google Drive
+API para guardar partidas e resultados. O app pede apenas o escopo drive.file.
+Cada jogador escolhe a pasta partilhada pelo Google Picker, em vez de colar um ID
+que não concede acesso por si só.
 
-1. Acesse https://console.cloud.google.com e crie um projeto.
-2. Ative a **Google Drive API**.
-3. Em *APIs e serviços → Credenciais*, crie um **OAuth Client ID** do tipo
-   "Aplicativo da Web" (ou "Android/iOS" conforme o alvo) e autorize a origem do
-   site (ex.: `https://SEU_USUARIO.github.io`).
+## 1. Criar uma conta e um projeto Google Cloud
 
-## 2. Criar a pasta do grupo no Drive
+1. Crie ou use uma conta Google.
+2. Em [Google Cloud Console](https://console.cloud.google.com/), crie um projeto.
+3. Ative **Google Drive API** e **Google Picker API**.
+4. Configure a tela de consentimento OAuth para utilizadores externos. Enquanto
+   o app estiver em teste, adicione as contas de quem vai testar à lista de
+   utilizadores de teste.
 
-1. No Google Drive, crie a pasta `QUIZ` (ou o nome que preferir) com a estrutura
-   lógica da seção 3 do plano (o app cria subpastas sob demanda):
+## 2. Criar as credenciais web
 
-```text
-QUIZ/
-├── INSTRUCOES_IA.md
-├── schemas/            (copiar public/schemas/*.json)
-├── perguntas/          (pacotes por tema)
-├── partidas/           (criadas pelo app)
-└── sistema/
-```
+Crie um **OAuth Client ID** do tipo **Aplicação Web**. Em *Origens JavaScript
+autorizadas*, inclua:
 
-2. Abra a pasta raiz e copie o **ID** da URL
-   (`https://drive.google.com/drive/folders/<AQUI_ESTA_O_ID>`).
+- http://localhost:5173 para testar localmente.
+- https://SEU_USUARIO.github.io para GitHub Pages.
+- A origem do domínio personalizado, se usar um.
 
-## 3. Configurar o app
+Crie também uma **API key**. Restrinja-a a Websites e adicione o domínio do site,
+http://localhost:5173/* e https://docs.google.com/*. Nas restrições de API,
+permita apenas **Google Picker API** e **Google Drive API**.
 
-Crie um arquivo `.env` (NUNCA commitar credenciais reais em repositório público):
+Anote o **número do projeto** em Google Cloud Console → IAM e administrador →
+Configurações. O número do projeto não é o ID do projeto.
 
-```bash
-VITE_GOOGLE_CLIENT_ID=xxxxxxxx.apps.googleusercontent.com
-VITE_DRIVE_ROOT_FOLDER_ID=1A2B3C4D5E...
-```
+O app no navegador não usa client secret. Não crie nem publique um segredo OAuth
+para este fluxo.
 
-Com as duas variáveis presentes, o app usa o `GoogleDriveDriver` (login GIS na
-primeira tela). Sem elas, roda em modo `local-sim` (simulador em localStorage) —
-ideal para desenvolver e demonstrar sem internet.
+## 3. Configurar o projeto
 
-## 4. Escopos e permissões
+No computador, copie o ficheiro .env.example para .env e preencha:
 
-- O app pede o escopo `drive.file`: só enxerga arquivos que o próprio app criou/abriu.
-- Para o administrador enxergar TODOS os arquivos da pasta (excluir pacotes ruins,
-  cancelar partidas), é necessário escopo mais amplo (`drive`) e aprovação do app —
-  decisão do modelo de confiança está na seção 14 do plano.
-- Credenciais de autenticação NÃO devem ser colocadas em arquivos compartilhados.
+    VITE_GOOGLE_CLIENT_ID=...
+    VITE_GOOGLE_API_KEY=...
+    VITE_GOOGLE_PROJECT_NUMBER=...
 
-## 5. Publicação (GitHub Pages)
+Para publicar, guarde os mesmos três valores como **Actions variables** no
+repositório GitHub: Settings → Secrets and variables → Actions → Variables.
+São identificadores e uma chave de navegador, não tokens OAuth. A API key deve
+permanecer restrita por domínio e por API.
 
-```bash
-npm run build
-# publique a pasta dist/ no GitHub Pages (repositório público para a modalidade gratuita)
-```
+Sem as três variáveis, o site abre em modo de demonstração local. Esse modo
+guarda dados no navegador e não sincroniza jogadores de contas diferentes.
 
-Jamais publicar no repositório: perguntas privadas, senhas, tokens ou chaves.
-O `.env` com client id real deve ficar fora do versionamento (já está no .gitignore).
+## 4. Ligar a pasta partilhada
 
-## 6. Cota e limites
+1. Crie uma pasta **QUIZ** no Google Drive.
+2. Partilhe-a com as contas que vão jogar.
+3. Entre no site com a conta Google e selecione essa pasta no Google Picker.
+4. Repita a seleção em cada conta de jogador.
+5. Teste com duas contas: publique uma partida na primeira e confirme que a
+   segunda a encontra, entra, responde e aparece no ranking.
 
-- A Drive API tem cotas diárias por projeto; o app minimiza chamadas usando
-  caminhos estáveis, escrita idempotente por revision e listagem enxuta.
-- Não prometer capacidade antes de medições reais no seu projeto (seção 23 do plano).
+O ID selecionado fica guardado apenas no navegador. Se mudar de conta ou pasta,
+use **Mudar pasta Drive** no app.
+
+## 5. Escopo de acesso e limite atual
+
+O escopo drive.file dá acesso restrito a ficheiros criados pelo app ou escolhidos
+ou partilhados com ele através do Picker. Não equivale a acesso automático a
+todos os ficheiros que alguém colocar manualmente na pasta.
+
+Na Administração, use **Adicionar pacote de perguntas** para escolher um JSON
+existente no Drive. O app lê o ficheiro selecionado, valida o schema e copia o
+pacote para a pasta partilhada. Antes de convidar o grupo, verifique o teste
+entre duas contas acima, incluindo a leitura do catálogo e a abertura da
+partida. O escopo amplo drive é restrito e exige análise adicional do Google;
+não o ative apenas para contornar um teste que falhou.
+
+Jamais publique tokens, client secrets, perguntas privadas ou o ficheiro .env.

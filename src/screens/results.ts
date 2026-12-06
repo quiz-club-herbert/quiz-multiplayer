@@ -1,5 +1,5 @@
 import type { App } from "../app.js";
-import { el, toast } from "../components/ui.js";
+import { avatarImage, el } from "../components/ui.js";
 import type { RankedEntry } from "../types/index.js";
 
 /**
@@ -8,7 +8,12 @@ import type { RankedEntry } from "../types/index.js";
  * (velocidade na pergunta x acertos totais x pontuação oficial).
  */
 export async function resultsScreen(root: HTMLElement, app: App, matchId: string) {
-  root.append(el("h1", { class: "logo", style: "font-size:2rem" }, ["RESULTADOS"]));
+  root.append(el("header", { class: "page-heading results-heading" }, [
+    el("div", {}, [
+      el("p", { class: "eyebrow" }, ["FIM DE JOGO"]),
+      el("h1", { class: "logo" }, ["Resultados"])
+    ])
+  ]));
 
   const loaded = await app.sync.loadMatch(matchId);
   if (!loaded) {
@@ -22,11 +27,11 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
   const teamsCard = el("div", { class: "card", style: "display:none" });
   root.append(statusCard, rankingCard, teamsCard,
     el("div", { class: "row mt" }, [
-      el("button", { class: "secondary", onclick: () => void app.navigate(async (r, a) => {
+      el("button", { class: "secondary-button", onclick: () => void app.navigate(async (r, a) => {
         const { matchesScreen } = await import("./matches.js");
         await matchesScreen(r, a);
       }) }, ["← Partidas"]),
-      el("button", { onclick: () => { void refresh(); } }, ["↻ Atualizar"])
+      el("button", { class: "secondary-button", onclick: () => { void refresh(); } }, ["↻ Atualizar"])
     ]));
 
   let lastPositions = new Map<string, number>();
@@ -54,9 +59,9 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
       if (!entry) return;
       const rosterEntry = manifest.roster.find((r) => r.playerId === entry.playerId);
       podium.append(el("div", { class: `step ${classes[pos]}` }, [
-        el("span", { class: "avatar" }, [rosterEntry?.displayName ? avatarFor(app, rosterEntry.displayName) : "🏆"]),
+        avatarImage(rosterEntry?.avatarId, "podium-avatar"),
         rosterEntry?.displayName ?? entry.playerId,
-        el("div", {}, [`${entry.points} pts`])
+        el("div", { class: "podium-points" }, [`${entry.points} pts`])
       ]));
     });
 
@@ -110,23 +115,14 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
     }
   }
 
-  function avatarFor(app: App, displayName: string): string {
-    const roster = manifest.roster.find((r) => r.playerId === displayName) ?? null;
-    void roster;
-    const icons = ["🦁","🐉","🦊","🐼","🦉","🐺"];
-    let h = 0;
-    for (const c of displayName) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-    return icons[h % icons.length];
-  }
-
   function rankingRow(app: App, manifest: any, e: RankedEntry): HTMLElement {
     const r = manifest.roster.find((x: any) => x.playerId === e.playerId);
     return el("div", { class: "ranking-row" }, [
-      el("span", { class: "pos" }, [String(e.position)]),
-      el("span", { style: "font-size:1.4rem" }, [avatarFor(app, r?.displayName ?? e.playerId)]),
-      el("span", {}, [
-        r?.displayName ?? e.playerId,
-        e.playerId === app.player?.playerId ? el("span", { class: "badge green", style: "margin-left:8px" }, ["você"]) : ""
+      el("span", { class: `pos${e.position <= 3 ? ` pos-${e.position}` : ""}` }, [String(e.position)]),
+      avatarImage(r?.avatarId, "ranking-avatar"),
+      el("span", { class: "ranking-player" }, [
+        el("strong", {}, [r?.displayName ?? e.playerId]),
+        e.playerId === app.player?.playerId ? el("span", { class: "you-tag" }, ["tu"]) : null
       ]),
       el("span", { class: "speed" }, [
         e.fastestCorrectMs != null ? `⚡ ${(e.fastestCorrectMs / 1000).toFixed(2)} s` : "—",
@@ -143,5 +139,4 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
     if (!loaded2 || loaded2.manifest.status === "finalized") { clearInterval(poll); return; }
     await refresh();
   }, 15000);
-  toast("Ranking atualizado a cada 15 s enquanto houver pendências.");
 }

@@ -25,17 +25,22 @@ export async function gameScreen(
   const startRound = engine.currentRoundIndex;
   const startQuestion = engine.currentQuestionIndex;
 
-  const header = el("div", { class: "row spread" });
+  const gameShell = el("section", { class: "game-shell" });
+  const header = el("div", { class: "game-topline" });
   const timerText = el("span", { class: "timer-text" }, ["--"]);
   const timerFill = el("div", { class: "timer-fill" });
   const timerBar = el("div", { class: "timer-wrap grow" }, [
     el("div", { class: "timer-bar grow" }, [timerFill]), timerText
   ]);
-  const questionCard = el("div", { class: "card question-card" }, ["Preparando..."]);
-  const optionsGrid = el("div", { class: "options-grid" });
-  const feedbackBanner = el("div", { class: "feedback-banner" });
-  const explanation = el("p", { class: "explanation" });
-  const nextBtn = el("button", { style: "display:none", onclick: () => advance() }, ["Próxima →"]);
+  const questionCard = el("div", { class: "card question-card", role: "group", "aria-label": "Pergunta" }, ["Preparando..."]);
+  const optionsGrid = el("div", { class: "options-grid", role: "group", "aria-label": "Alternativas" });
+  const feedbackBanner = el("div", { class: "feedback-banner", role: "status", "aria-live": "polite" });
+  const explanation = el("p", { class: "explanation", "aria-live": "polite" });
+  const nextBtn = el("button", {
+    class: "play-button next-question-button",
+    style: "display:none",
+    onclick: () => advance()
+  }, ["Próxima pergunta", el("span", { class: "button-arrow", "aria-hidden": "true" }, ["↗"])]);
 
   const timer = new TimerEngine(systemClockAdapter(), 15000);
   let revision = localResult ? localResult.revision : 0;
@@ -82,6 +87,7 @@ export async function gameScreen(
     }
     timer.setLimit(round.timeLimitMs);
     updateHeader();
+    gameShell.classList.remove("celebrate", "oops", "question-timeout");
 
     questionCard.replaceChildren(sq.question.question);
     feedbackBanner.replaceChildren();
@@ -164,15 +170,24 @@ export async function gameScreen(
     // Feedback imediato (acerto local), ponto atribuído só após consolidação.
     const correct = engine.isCorrectNow();
     app.sfx.click();
-    if (correct) { app.sfx.correct(); app.particles.burst(window.innerWidth / 2, window.innerHeight / 2, "#2ecc71", 50); }
-    else app.sfx.wrong();
+    if (correct) {
+      app.sfx.correct();
+      gameShell.classList.remove("oops", "question-timeout");
+      gameShell.classList.add("celebrate");
+      app.particles.burst(window.innerWidth / 2, window.innerHeight / 2, "#b8ed43", 64);
+    } else {
+      app.sfx.wrong();
+      gameShell.classList.remove("celebrate", "question-timeout");
+      gameShell.classList.add("oops");
+      app.particles.burst(window.innerWidth / 2, window.innerHeight / 2, "#ff7467", 34);
+    }
 
     lockOptions();
     highlightCorrect(value, correct === true);
     feedbackBanner.className = `feedback-banner ${correct ? "good" : "bad"}`;
     feedbackBanner.replaceChildren(
-      correct ? "✓ Você acertou! (o ponto depende da comparação com os demais)"
-              : "✗ Resposta incorreta"
+      correct ? "Acertaste! O ponto depende também da tua velocidade."
+              : "Quase! A resposta certa está marcada acima."
     );
     const sq = engine.currentQuestion!;
     explanation.replaceChildren(sq.question.explanation);
@@ -186,6 +201,9 @@ export async function gameScreen(
     cancelAnimationFrame(rafId);
     engine.timeout();
     app.sfx.timeout();
+    gameShell.classList.remove("celebrate", "oops");
+    gameShell.classList.add("question-timeout");
+    app.particles.burst(window.innerWidth / 2, window.innerHeight / 2, "#b9a2ff", 22);
     lockOptions();
     highlightCorrect(null, false);
     feedbackBanner.className = "feedback-banner bad";
@@ -268,6 +286,8 @@ export async function gameScreen(
       timer.stop();
       cancelAnimationFrame(rafId);
       engine.invalidate();
+      gameShell.classList.remove("celebrate", "oops");
+      gameShell.classList.add("question-timeout");
       lockOptions();
       feedbackBanner.className = "feedback-banner bad";
       feedbackBanner.replaceChildren("Tentativa invalidada: a aba foi oculta durante a pergunta.");
@@ -290,8 +310,9 @@ export async function gameScreen(
   // Envolve navigate uma única vez para limpar listeners ao sair da tela.
   app.navigate = async (render) => { cleanup(); app.navigate = origNavigate; await origNavigate(render); };
 
-  root.append(header, questionCard, optionsGrid, feedbackBanner, explanation,
-    el("div", { class: "row mt", style: "justify-content:center" }, [nextBtn]));
+  gameShell.append(header, questionCard, optionsGrid, feedbackBanner, explanation,
+    el("div", { class: "next-question-wrap" }, [nextBtn]));
+  root.append(gameShell);
 
   // Contagem regressiva cinematográfica antes da primeira questão
   countdownOverlay(() => {

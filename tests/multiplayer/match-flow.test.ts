@@ -6,7 +6,7 @@ import { computeRanking } from "../../src/core/ranking-engine.js";
 import { buildSnapshot, snapshotHash } from "../../src/core/question-engine.js";
 import { createManifest, newMatchId } from "../../src/repositories/matches.js";
 import { readFileSync } from "node:fs";
-import type { QuestionPack, ResultFile } from "../../src/types/index.js";
+import type { PlayerFile, QuestionPack, ResultFile } from "../../src/types/index.js";
 
 const pack = JSON.parse(readFileSync("public/packs/mitologia_deuses_gregos.json", "utf-8")) as QuestionPack;
 
@@ -189,5 +189,21 @@ describe("fluxo multiplayer descentralizado", () => {
     expect(att.status).toBe("invalidated");
     expect(att.responseTimeMs).toBeNull(); // não inventa tempo
     expect(att.selectedOptionId).toBeNull();
+  });
+
+  it("preserva o avatar escolhido na lista congelada de participantes", async () => {
+    const { sync, manifest } = await setup();
+    const joiningPlayer: PlayerFile = {
+      schemaVersion: "1.0.0",
+      playerId: "jogador_davi",
+      displayName: "Davi",
+      avatarId: "kiwi",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    const updated = await sync.joinMatch(manifest, joiningPlayer);
+    expect(updated.roster.find((member) => member.playerId === joiningPlayer.playerId)?.avatarId)
+      .toBe("kiwi");
   });
 });

@@ -1,5 +1,6 @@
 import type { App } from "../app.js";
 import { el, toast } from "../components/ui.js";
+import { pickDriveQuestionPack } from "../services/google-picker.js";
 
 /**
  * Tela administrativa (seção 23 do plano / Fase 7): diagnóstico de pacotes
@@ -8,15 +9,48 @@ import { el, toast } from "../components/ui.js";
  * (escopo drive.file enxerga apenas arquivos criados pela aplicação).
  */
 export async function adminScreen(root: HTMLElement, app: App) {
-  root.append(el("h1", { class: "logo", style: "font-size:2rem" }, ["ADMINISTRAÇÃO"]));
-  root.append(el("div", { class: "row mt" }, [
-    el("button", { class: "secondary", onclick: () => void app.navigate(async (r, a) => {
+  root.append(el("header", { class: "page-heading" }, [
+    el("div", {}, [
+      el("p", { class: "eyebrow" }, ["FERRAMENTAS DO GRUPO"]),
+      el("h1", { class: "logo" }, ["Administração"])
+    ]),
+    el("button", { class: "text-button", onclick: () => void app.navigate(async (r, a) => {
       const { homeScreen } = await import("./home.js");
       await homeScreen(r, a);
-    }) }, ["← Voltar"])
+    }) }, ["← Início"])
   ]));
 
   const catalog = await app.refreshCatalog();
+
+  if (app.mode === "google-drive") {
+    root.append(el("section", { class: "card drive-import-card" }, [
+      el("h2", {}, ["Adicionar pacote de perguntas"]),
+      el("p", { class: "muted" }, [
+        "Escolhe um ficheiro JSON no Drive. O pacote é validado antes de entrar no catálogo partilhado."
+      ]),
+      el("button", {
+        class: "secondary-button",
+        onclick: async () => {
+          try {
+            if (!app.auth?.accessToken || !app.drivePickerConfig) {
+              throw new Error("Faz login no Google antes de importar.");
+            }
+            const file = await pickDriveQuestionPack(
+              app.auth.accessToken,
+              app.drivePickerConfig.apiKey,
+              app.drivePickerConfig.projectNumber
+            );
+            if (!file) return;
+            await app.importDriveQuestionPack(file.id, file.name);
+            toast("Pacote importado e validado.");
+            await app.navigate(adminScreen);
+          } catch (error) {
+            toast("Não foi possível importar: " + (error as Error).message);
+          }
+        }
+      }, ["Escolher pacote do Drive"])
+    ]));
+  }
 
   // ---- Diagnóstico de pacotes ----
   const validCard = el("div", { class: "card" }, [

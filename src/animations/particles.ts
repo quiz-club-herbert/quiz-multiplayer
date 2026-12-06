@@ -78,7 +78,7 @@ export class ParticleSystem {
         x: Math.random() * w, y: Math.random() * h,
         vx: (Math.random() - 0.5) * 0.3, vy: -0.15 - Math.random() * 0.3,
         life: 0, maxLife: 400 + Math.random() * 300,
-        size: 1 + Math.random() * 2, color: "rgba(160,170,255,0.55)"
+        size: 1 + Math.random() * 2, color: "rgba(150,132,205,0.45)"
       });
     }
     this.start();
@@ -111,6 +111,10 @@ export class ParticleSystem {
   }
 
   private ambientWanted = false;
-  startAmbient() { this.ambientWanted = true; this.ambient(40); }
+  startAmbient() {
+    if (!this.enabled || this.ambientWanted) return;
+    this.ambientWanted = true;
+    this.ambient(40);
+  }
   stop() { this.particles = []; this.ambientWanted = false; cancelAnimationFrame(this.raf); this.running = false; }
 }

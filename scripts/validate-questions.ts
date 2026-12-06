@@ -4,21 +4,9 @@
  * Uso: npm run validate:questions -- caminho/arquivo.json [mais arquivos...]
  *      npm run validate:questions -- pasta/   (valida todos os *.json)
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, extname } from "node:path";
+import { readFileSync } from "node:fs";
 import { validateQuestionPackText, detectPackConflicts } from "../src/services/file-validator.js";
-
-function collectJsonFiles(target: string): string[] {
-  const st = statSync(target);
-  if (st.isFile()) return [target];
-  const out: string[] = [];
-  for (const entry of readdirSync(target)) {
-    const full = join(target, entry);
-    if (statSync(full).isDirectory()) out.push(...collectJsonFiles(full));
-    else if (extname(entry).toLowerCase() === ".json") out.push(full);
-  }
-  return out;
-}
+import { collectQuestionPackFiles } from "./question-files.js";
 
 const args = process.argv.slice(2);
 if (args.length === 0) {
@@ -27,11 +15,11 @@ if (args.length === 0) {
 }
 
 const files = args.flatMap((a) => {
-  try { return collectJsonFiles(a); }
+  try { return collectQuestionPackFiles(a); }
   catch { console.error(`Caminho não encontrado: ${a}`); return []; }
 });
 
-if (files.length === 0) { console.error("Nenhum arquivo JSON encontrado."); process.exit(2); }
+if (files.length === 0) { console.error("Nenhum pacote JSON encontrado."); process.exit(2); }
 
 let failed = 0;
 const parsed: { file: string; pack: { packId: string; packVersion: number } }[] = [];

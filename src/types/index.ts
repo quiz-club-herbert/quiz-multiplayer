@@ -108,7 +108,7 @@ export interface MatchManifest {
   createdBy: string;
   createdAtIso: string;
   /** congelada no início — denomina das equipes e elegibilidade de resultados. */
-  roster: { playerId: string; displayName: string; team?: string }[];
+  roster: { playerId: string; displayName: string; avatarId?: string; team?: string }[];
   rounds: RoundConfig[];
   snapshotHash: string;
   status: "open" | "in_progress" | "consolidating" | "finalized" | "cancelled";

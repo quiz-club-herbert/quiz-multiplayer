@@ -3,7 +3,7 @@ import type { StorageDriver, StoredFile } from "./storage-driver.js";
 /**
  * Driver real do Google Drive (API REST v3). Escopo sugerido: drive.file
  * (a aplicacao enxerga apenas arquivos que criou/abriu). O ID da pasta raiz
- * vem do ambiente (VITE_DRIVE_ROOT_FOLDER_ID) - nomes nao sao chaves.
+ * escolhido pelo utilizador no Google Picker - nomes nao sao chaves.
  */
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
@@ -18,6 +18,13 @@ export class GoogleDriveDriver implements StorageDriver {
     private getToken: () => string | null,
     public rootFolderId: string
   ) {}
+
+  setRootFolderId(folderId: string): void {
+    const normalized = folderId.trim();
+    if (!normalized) throw new Error("O ID da pasta raiz não pode ficar vazio.");
+    this.rootFolderId = normalized;
+    this.folderCache.clear();
+  }
 
   private async req(url: string, init: RequestInit = {}): Promise<Response> {
     const token = this.getToken();
@@ -79,6 +86,13 @@ export class GoogleDriveDriver implements StorageDriver {
   private async download(fileId: string): Promise<string> {
     const res = await this.req(`${API}/files/${fileId}?alt=media`);
     return res.text();
+  }
+
+  /** Reads a file explicitly selected by the user in Google Picker. */
+  async readSelectedFile(fileId: string): Promise<string> {
+    const id = fileId.trim();
+    if (!id) throw new Error("O Google Picker não devolveu um ID de ficheiro.");
+    return this.download(id);
   }
 
   async list(folderPath: string): Promise<StoredFile[]> {

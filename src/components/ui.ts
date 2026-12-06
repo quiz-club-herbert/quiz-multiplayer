@@ -57,7 +57,42 @@ export function countdownOverlay(onDone: () => void, seconds = 3): () => void {
   return () => { clearInterval(interval); overlay.remove(); };
 }
 
-export const AVATARS = ["🦁","🐉","🦊","🐼","🦉","🐺","🦅","🐢","🦄","🐙","🦖","🐝","🦁","🚀","⚡","🔥","🌊","🌟"];
+export const AVATARS = [
+  { id: "lume", name: "Lume" },
+  { id: "pipoca", name: "Pipoca" },
+  { id: "kiwi", name: "Kiwi" },
+  { id: "brasa", name: "Brasa" },
+  { id: "nori", name: "Nori" },
+  { id: "sol", name: "Sol" },
+  { id: "astro", name: "Astro" },
+  { id: "figo", name: "Figo" },
+  { id: "amora", name: "Amora" },
+  { id: "byte", name: "Byte" }
+] as const;
+
+const AVATAR_BY_ID = new Map<string, typeof AVATARS[number]>(AVATARS.map((avatar) => [avatar.id, avatar]));
+
+const LEGACY_AVATARS: Record<string, string> = {
+  "🦁": "brasa", "🐉": "nori", "🦊": "brasa", "🐼": "figo",
+  "🦉": "astro", "🐺": "nori", "🦅": "astro", "🐢": "kiwi",
+  "🦄": "lume", "🐙": "pipoca", "🦖": "nori", "🐝": "sol",
+  "🚀": "astro", "⚡": "byte", "🔥": "brasa", "🌊": "nori", "🌟": "sol"
+};
+
+/** Local portrait asset with a stable ID and a fallback for v1 profiles. */
+export function avatarImage(avatarId: string | null | undefined, className = "avatar-portrait"): HTMLImageElement {
+  const resolvedId = avatarId && AVATAR_BY_ID.has(avatarId)
+    ? avatarId
+    : LEGACY_AVATARS[avatarId ?? ""] ?? "lume";
+  const avatar = AVATAR_BY_ID.get(resolvedId) ?? AVATARS[0];
+  return el("img", {
+    class: className,
+    src: `./avatars/${avatar.id}.webp`,
+    alt: `Avatar ${avatar.name}`,
+    loading: "lazy",
+    decoding: "async"
+  });
+}
 
 export function reducedMotionEnabled(): boolean {
   return document.body.classList.contains("reduce-motion") ||

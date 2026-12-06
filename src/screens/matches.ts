@@ -1,5 +1,5 @@
 import type { App } from "../app.js";
-import { el, toast } from "../components/ui.js";
+import { avatarImage, el, toast } from "../components/ui.js";
 import type { MatchManifest, QuestionPack, RoundConfig } from "../types/index.js";
 import { buildSnapshot, snapshotHash } from "../core/question-engine.js";
 import { packsToMap } from "../repositories/questions.js";
@@ -12,9 +12,15 @@ function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = 
 /** Tela de partidas abertas + criação + lobby. */
 export async function matchesScreen(root: HTMLElement, app: App) {
   stopPolling();
-  root.append(el("h1", { class: "logo", style: "font-size:2rem" }, ["PARTIDAS"]));
-  root.append(el("div", { class: "row mt" }, [
-    el("button", { class: "secondary", onclick: () => void app.navigate(async (r, a) => void homeScreenLazy(r, a)) }, ["← Voltar"])
+  root.append(el("header", { class: "page-heading" }, [
+    el("div", {}, [
+      el("p", { class: "eyebrow" }, ["ESCOLHE O TEU PRÓXIMO DESAFIO"]),
+      el("h1", { class: "logo" }, ["Partidas"])
+    ]),
+    el("button", {
+      class: "text-button",
+      onclick: () => void app.navigate(async (r, a) => void homeScreenLazy(r, a))
+    }, ["← Início"])
   ]));
 
   const catalog = await app.refreshCatalog();
@@ -36,7 +42,15 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   root.append(createMatchCard(app, catalog.valid.map((c) => c.pack)));
 
   // ---- Lista de partidas ----
-  const listCard = el("div", { class: "card" }, [el("h2", {}, ["Partidas abertas"])]);
+  const listCard = el("section", { class: "card open-matches-card" }, [
+    el("div", { class: "section-heading" }, [
+      el("div", {}, [
+        el("p", { class: "eyebrow" }, ["ENCONTROS"]),
+        el("h2", {}, ["Partidas abertas"])
+      ]),
+      el("span", { class: "badge" }, ["Ao vivo"])
+    ])
+  ]);
   const listWrap = el("div", { class: "mt", style: "display:flex;flex-direction:column;gap:10px" });
   listCard.append(listWrap);
   root.append(listCard);
@@ -44,7 +58,11 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   async function refreshList() {
     const matches = await app.sync.listOpenMatches();
     if (matches.length === 0) {
-      listWrap.replaceChildren(el("p", { class: "muted" }, ["Nenhuma partida aberta. Crie a primeira!"]));
+      listWrap.replaceChildren(el("div", { class: "empty-state" }, [
+        el("span", { class: "empty-state-icon", "aria-hidden": "true" }, ["✦"]),
+        el("strong", {}, ["Ainda está calmo por aqui."]),
+        el("span", { class: "muted" }, ["Publica uma partida e chama a tua gente."])
+      ]));
       return;
     }
     listWrap.replaceChildren(...matches.map((m) => matchRow(app, m)));
@@ -52,15 +70,24 @@ export async function matchesScreen(root: HTMLElement, app: App) {
 
   function matchRow(app: App, m: MatchManifest): HTMLElement {
     const inRoster = app.player ? m.roster.some((r) => r.playerId === app.player!.playerId) : false;
-    return el("div", { class: "list-item" }, [
-      el("div", { class: "grow" }, [
-        el("strong", {}, [m.title]),
-        el("div", { class: "muted" }, [
-          `${m.matchType === "teams" ? "Equipes" : "Individual"} · ${m.rounds.length} rodada(s) · ${m.roster.length} jogador(es) · ${m.status}`
+    const visiblePlayers = m.roster.slice(0, 3);
+    return el("article", { class: "match-list-item" }, [
+      el("div", { class: "match-avatar-stack", "aria-label": `${m.roster.length} participantes` }, [
+        ...visiblePlayers.map((member) => avatarImage(member.avatarId, "match-avatar")),
+        m.roster.length > 3 ? el("span", { class: "match-avatar-more" }, [`+${m.roster.length - 3}`]) : null
+      ]),
+      el("div", { class: "match-list-copy" }, [
+        el("strong", { class: "match-title" }, [m.title]),
+        el("div", { class: "match-meta" }, [
+          `${m.matchType === "teams" ? "Equipes" : "Individual"} · ${m.rounds.length} rodada(s) · ${m.roster.length} jogador(es)`
         ])
+      ]),
+      el("span", { class: `match-status${m.status === "open" ? " is-open" : ""}` }, [
+        m.status === "open" ? "Aberta" : "A decorrer"
       ]),
       inRoster
         ? el("button", {
+            class: "play-button compact-button",
             onclick: async () => {
               const loaded = await app.sync.loadMatch(m.matchId);
               if (!loaded) { toast("Partida indisponível."); return; }
@@ -68,7 +95,7 @@ export async function matchesScreen(root: HTMLElement, app: App) {
             }
           }, ["▶ Entrar"])
         : el("button", {
-            class: "secondary",
+            class: "secondary-button compact-button",
             disabled: m.status !== "open",
             onclick: async () => {
               if (!app.player) return;
@@ -93,7 +120,14 @@ async function homeScreenLazy(root: HTMLElement, app: App) {
 
 function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
   const card = el("div", { class: "card" });
-  card.append(el("h2", {}, ["➕ Criar partida"]));
+  card.classList.add("match-form-card");
+  card.append(el("div", { class: "section-heading" }, [
+    el("div", {}, [
+      el("p", { class: "eyebrow" }, ["ANFITRIÃO DESTA RODADA"]),
+      el("h2", {}, ["Criar partida"])
+    ]),
+    el("span", { class: "create-mark", "aria-hidden": "true" }, ["+"])
+  ]));
 
   if (packs.length === 0) {
     card.append(el("p", { class: "error-text" }, ["Nenhum pacote de perguntas válido disponível."]));
@@ -160,11 +194,11 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
     const timeInput = el("input", { type: "number", min: "3", max: "60", value: "15", style: "width:90px",
       oninput: () => { round.timeLimitMs = Math.max(3, Math.min(60, Number(timeInput.value) || 15)) * 1000; updateSummary(); } });
 
-    const row = el("div", { class: "card", style: "margin-top:0;padding:14px" }, [
+    const row = el("div", { class: "round-builder-card" }, [
       el("div", { class: "row", style: "justify-content:space-between" }, [
         el("strong", {}, [`Rodada ${index + 1}`]),
         el("button", {
-          class: "ghost", disabled: rounds.length <= 1,
+          class: "text-button", disabled: rounds.length <= 1,
           onclick: () => {
             const idx = rounds.indexOf(round);
             if (idx >= 0) rounds.splice(idx, 1);
@@ -210,11 +244,12 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
     }
   }
 
-  const addBtn = el("button", { class: "secondary", onclick: () => {
+  const addBtn = el("button", { class: "secondary-button", onclick: () => {
     roundsWrap.append(makeRoundRow(roundsWrap.children.length));
   } }, ["+ Adicionar rodada"]);
 
   const publishBtn = el("button", {
+    class: "play-button",
     onclick: async () => {
       if (!app.player) { toast("Crie seu perfil primeiro."); return; }
       try {
@@ -226,7 +261,11 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
           matchType: typeSelect.value as any,
           title: titleInput.value.trim() || "Partida",
           createdBy: app.player.playerId,
-          roster: [{ playerId: app.player.playerId, displayName: app.player.displayName }],
+          roster: [{
+            playerId: app.player.playerId,
+            displayName: app.player.displayName,
+            avatarId: app.player.avatarId
+          }],
           rounds: [...rounds],
           snapshotHash: snapshotHash(snapshot)
         });
@@ -237,7 +276,7 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
         toast(`Erro ao publicar: ${(e as Error).message}`);
       }
     }
-  }, ["Publicar partida"]);
+  }, ["Publicar partida", el("span", { class: "button-arrow", "aria-hidden": "true" }, ["↗"])]);
 
   roundsWrap.append(makeRoundRow(0));
   card.append(

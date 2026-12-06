@@ -9,7 +9,8 @@ import { Sfx } from "./audio/sfx.js";
 import { ParticleSystem, type Quality } from "./animations/particles.js";
 import type { PlayerFile } from "./types/index.js";
 import { buildCatalog, type Catalog } from "./repositories/questions.js";
-import { loadPlayer } from "./repositories/players.js";
+import { loadPlayer, savePlayer } from "./repositories/players.js";
+import { validateQuestionPackText } from "./services/file-validator.js";
 
 export interface AppSettings {
   quality: Quality;
@@ -28,14 +29,19 @@ export interface App {
   player: PlayerFile | null;
   catalog: Catalog | null;
   storageWarning?: string;
+  drivePickerConfig: { apiKey: string; projectNumber: string } | null;
+  driveRootFolderId: string | null;
   /** troca de tela: cada tela registra um render(root: HTMLElement) */
   navigate(render: (root: HTMLElement, app: App) => void | Promise<void>): Promise<void>;
   setPlayer(p: PlayerFile | null): Promise<void>;
+  setDriveRootFolder(folderId: string): void;
+  importDriveQuestionPack(fileId: string, fileName: string): Promise<void>;
   refreshCatalog(): Promise<Catalog>;
   mode: "google-drive" | "local-sim";
 }
 
 const SETTINGS_KEY = "quiz:settings";
+const DRIVE_ROOT_KEY = "quiz:drive-root-folder-id";
 
 async function loadSettings(): Promise<AppSettings> {
   const defaults: AppSettings = { quality: "ultra", reduceMotion: false, muted: false };
@@ -58,15 +64,19 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   sfx.muted = settings.muted;
 
   const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? null;
-  const rootFolderId = (import.meta.env.VITE_DRIVE_ROOT_FOLDER_ID as string | undefined) ?? "";
+  const apiKey = (import.meta.env.VITE_GOOGLE_API_KEY as string | undefined) ?? null;
+  const projectNumber = (import.meta.env.VITE_GOOGLE_PROJECT_NUMBER as string | undefined) ?? null;
+  const storedDriveRootId = localStorage.getItem(DRIVE_ROOT_KEY);
+  const googleConfigIsPartial = [clientId, apiKey, projectNumber].some(Boolean) &&
+    !(clientId && apiKey && projectNumber);
 
   let driver: StorageDriver;
   let auth: GoogleAuthService | null = null;
   let mode: "google-drive" | "local-sim";
 
-  if (clientId && rootFolderId) {
+  if (clientId && apiKey && projectNumber) {
     auth = new GoogleAuthService({ clientId, scopes: ["https://www.googleapis.com/auth/drive.file"] });
-    driver = new GoogleDriveDriver(() => auth!.accessToken, rootFolderId);
+    driver = new GoogleDriveDriver(() => auth!.accessToken, storedDriveRootId ?? "");
     mode = "google-drive";
   } else {
     // Modo local/simulação: pacotes de demonstração vindos do build.
@@ -91,6 +101,11 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   const app: App = {
     driver, auth, sync, cache, sfx, particles, settings, player,
     catalog: null, mode,
+    drivePickerConfig: mode === "google-drive" ? { apiKey: apiKey!, projectNumber: projectNumber! } : null,
+    driveRootFolderId: mode === "google-drive" ? storedDriveRootId : null,
+    storageWarning: googleConfigIsPartial
+      ? "Configuração Google incompleta. Preenche o Client ID, a chave da API e o número do projeto para ligar o Drive."
+      : undefined,
     async navigate(render) {
       const root = document.getElementById("app")!;
       root.replaceChildren();
@@ -102,8 +117,40 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
     },
     async setPlayer(p) {
       app.player = p;
-      const { savePlayer } = await import("./repositories/players.js");
       if (p) await savePlayer(cache, p);
+    },
+    setDriveRootFolder(folderId) {
+      if (driver.kind !== "google-drive" || !driver.setRootFolderId) {
+        throw new Error("O Google Drive não está configurado.");
+      }
+      driver.setRootFolderId(folderId);
+      app.driveRootFolderId = driver.rootFolderId ?? null;
+      if (app.driveRootFolderId) localStorage.setItem(DRIVE_ROOT_KEY, app.driveRootFolderId);
+    },
+    async importDriveQuestionPack(fileId, fileName) {
+      if (!(driver instanceof GoogleDriveDriver)) {
+        throw new Error("Liga o Google Drive antes de importar um pacote.");
+      }
+      if (!fileName.toLowerCase().endsWith(".json")) {
+        throw new Error("O ficheiro selecionado precisa terminar em .json.");
+      }
+      const content = await driver.readSelectedFile(fileId);
+      const validation = validateQuestionPackText(fileName, content);
+      if (!validation.ok) {
+        throw new Error(validation.errors.slice(0, 3).join(" · "));
+      }
+      const safeName = fileName.replaceAll("/", "_").replaceAll("\\", "_").trim();
+      if (!safeName || safeName.toLowerCase() === "manifest.json") {
+        throw new Error("Esse nome não pode ser usado como pacote de perguntas.");
+      }
+      const catalog = await buildCatalog(driver);
+      if (catalog.valid.some((entry) => entry.pack.packId === validation.packId)) {
+        throw new Error("Já existe um pacote com este packId no catálogo.");
+      }
+      if ((await driver.readFile("perguntas/" + safeName)) !== null) {
+        throw new Error("Já existe um ficheiro com esse nome no catálogo.");
+      }
+      await driver.writeFile("perguntas/" + safeName, content);
     },
     async refreshCatalog() {
       app.catalog = await buildCatalog(driver);
@@ -121,9 +168,10 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
 export async function persistSettings(app: App) {
   await saveSettings(app.settings);
   app.sfx.muted = app.settings.muted;
-  if (app.settings.reduceMotion ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    document.body.classList.add("reduce-motion");
-    app.particles.stop();
-  }
+  const reduceMotion = app.settings.reduceMotion ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.body.classList.toggle("reduce-motion", reduceMotion);
+  app.particles.enabled = !reduceMotion;
+  if (reduceMotion) app.particles.stop();
+  else app.particles.startAmbient();
 }

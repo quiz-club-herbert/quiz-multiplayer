@@ -59,6 +59,10 @@
           "displayName": {
             "type": "string"
           },
+          "avatarId": {
+            "type": "string",
+            "maxLength": 40
+          },
           "team": {
             "type": "string",
             "maxLength": 40

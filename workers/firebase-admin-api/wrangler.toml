@@ -1,8 +1,13 @@
 name = "quiz-club-auth-admin"
+account_id = "a020e53829c590fc57edf37718224bdb"
 main = "src/index.ts"
 compatibility_date = "2026-12-06"
 workers_dev = true
 preview_urls = false
+
+# Keep persisted logs disabled so observability cannot accumulate usage charges.
+[observability]
+enabled = false
 
 [vars]
 ADMIN_EMAIL = "qquizherbert@gmail.com"

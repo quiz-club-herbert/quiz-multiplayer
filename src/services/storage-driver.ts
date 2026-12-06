@@ -1,12 +1,11 @@
 /**
- * Abstração de armazenamento remoto. O Google Drive é o backend previsto em
- * produção; o LocalStorageDriver simulador permite testar todo o fluxo
- * descentralizado (manifesto, resultados, consolidação) sem credenciais.
+ * Abstração do armazenamento compartilhado. O Firebase é o backend online;
+ * os drivers locais permitem exercitar o protocolo sem credenciais.
  */
 export interface StoredFile {
   id: string;
   name: string;
-  /** caminho lógico no Drive, ex.: "partidas/partida_001/resultados/jogador_x.json" */
+  /** Caminho lógico do registro, ex.: "partidas/m_1/resultados/jogador_x.json". */
   path: string;
   content: string;
   modifiedTime: string;
@@ -14,13 +13,20 @@ export interface StoredFile {
 }
 
 export interface StorageDriver {
-  readonly kind: "google-drive" | "local-simulator" | "memory";
+  readonly kind: "firebase" | "google-drive" | "local-simulator" | "memory";
   /** Lista arquivos de uma pasta lógica (não recursivo). */
   list(folderPath: string): Promise<StoredFile[]>;
   readFile(path: string): Promise<string | null>;
   /** Cria ou sobrescreve (versionamento por revision fica na aplicação). */
   writeFile(path: string, content: string): Promise<StoredFile>;
   deleteFile(path: string): Promise<void>;
+  /** Manifestos serializados do índice de partidas abertas, se suportado. */
+  listOpenMatchManifests?(): Promise<string[]>;
+  /** Assina atualizações do índice de partidas abertas, se suportado. */
+  subscribeOpenMatches?(
+    listener: (manifests: string[]) => void,
+    onError?: (error: Error) => void
+  ): () => void;
   /** ID da pasta raiz escolhida no Google Picker. */
   rootFolderId?: string;
   /** Define a pasta de grupo escolhida no Google Picker. */

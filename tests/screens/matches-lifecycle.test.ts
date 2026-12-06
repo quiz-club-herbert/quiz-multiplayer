@@ -233,6 +233,29 @@ describe("matches screen lifecycle", () => {
     cleanups[0]();
   });
 
+  it("shows a terminal permission error after a transient listener warning", async () => {
+    let reportError!: (error: Error) => void;
+    const unsubscribe = vi.fn();
+    const interval = vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>);
+    vi.stubGlobal("setInterval", interval);
+    const permissionMessage = "O Firebase recusou esta operação.";
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), async () => {
+      throw Object.assign(new Error(permissionMessage), { code: "permission-denied" });
+    }, (_listener, onError) => { reportError = onError!; return unsubscribe; });
+    const root = document.createElement("div");
+    await matchesScreen(root, app);
+
+    reportError(Object.assign(new Error("Rede instável"), { code: "unavailable" }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sync.listOpenMatches).toHaveBeenCalledOnce();
+    expect(document.querySelector(".toast")?.textContent).toContain(permissionMessage);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(interval).not.toHaveBeenCalled();
+    cleanups[0]();
+  });
+
   it("throttles repeated read-error toasts while polling", async () => {
     let reportError!: (error: Error) => void;
     let intervalCallback!: () => void;

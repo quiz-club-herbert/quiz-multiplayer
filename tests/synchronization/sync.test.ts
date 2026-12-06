@@ -118,6 +118,23 @@ describe("protocolo descentralizado via StorageDriver", () => {
     await expect(new SyncManager(driver).listOpenMatches()).resolves.toEqual([manifest]);
   });
 
+  it("accepts RFC3339 date-time using lowercase t and z", async () => {
+    const manifest = createManifest({
+      matchId: "partida_data-minuscula", matchType: "individual", title: "Data RFC3339",
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
+    });
+    const lowercaseDateTime = {
+      ...manifest,
+      matchId: "partida_data-rfc3339",
+      createdAtIso: "2026-12-06t00:00:00z"
+    };
+    const driver = Object.assign(new MemoryStorageDriver(), {
+      listOpenMatchManifests: vi.fn(async () => [manifest, lowercaseDateTime].map((value) => JSON.stringify(value)))
+    });
+
+    await expect(new SyncManager(driver).listOpenMatches()).resolves.toEqual([manifest, lowercaseDateTime]);
+  });
+
   it("returns null when the storage driver does not support realtime subscriptions", () => {
     const sync = new SyncManager(new MemoryStorageDriver());
     expect(sync.subscribeOpenMatches(vi.fn())).toBeNull();

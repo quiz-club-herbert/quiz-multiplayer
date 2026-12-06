@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function validFile(fileId) {
+      let data = request.resource.data;
+      return data.keys().hasAll([
+          'id', 'name', 'path', 'content', 'modifiedTime', 'parentPath', 'ancestors'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'path', 'content', 'modifiedTime', 'parentPath', 'ancestors'
+        ])
+        && data.id == fileId
+        && data.name is string
+        && data.path is string
+        && data.content is string
+        && data.content.toUtf8().size() < 921600
+        && data.modifiedTime is string
+        && data.parentPath is string
+        && data.ancestors is list;
+    }
+
+    function validOpenMatch(matchId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['matchId', 'open', 'manifest', 'modifiedTime'])
+        && data.keys().hasOnly(['matchId', 'open', 'manifest', 'modifiedTime'])
+        && data.matchId == matchId
+        && data.open is bool
+        && data.manifest is string
+        && data.manifest.toUtf8().size() < 921600
+        && data.modifiedTime is string;
+    }
+
+    match /files/{fileId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && validFile(fileId);
+      allow delete: if false;
+    }
+
+    match /openMatches/{matchId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && validOpenMatch(matchId);
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

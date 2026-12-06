@@ -2,16 +2,17 @@
 
 ## Visão geral
 
-Aplicação web estática (Vite + TypeScript) publicada como site estático em HTTPS
-(GitHub Pages). O Google Drive é usado como "banco de dados" de troca de arquivos
-(partidas, snapshots, resultados); NÃO há servidor próprio nem WebSockets.
+Aplicação web estática (Vite + TypeScript) publicada em HTTPS pelo GitHub Pages.
+Firebase Authentication valida o login Google e Cloud Firestore guarda partidas,
+snapshots, resultados e um índice pequeno de partidas abertas. Não há servidor
+próprio nem WebSockets.
 A competição é resolvida por algoritmo determinístico idêntico em todos os clientes.
 
 ## Regra central (seção 1.1 do plano)
 
 A velocidade é medida pelo próprio dispositivo de cada jogador, do instante em que a
 pergunta e as alternativas ficam visíveis e interativas até a seleção
-(`performance.now()` local). O Google Drive comunica estados e resultados; nunca é
+(`performance.now()` local). O Firestore comunica estados e resultados; nunca é
 cronômetro nem árbitro por ordem de chegada.
 
 ## Camadas
@@ -28,10 +29,13 @@ src/
 │   └── game-engine.ts        # máquina de estados da sessão de jogo
 ├── services/
 │   ├── storage-driver.ts     # interface StorageDriver + MemoryStorageDriver
-│   ├── google-drive.ts       # driver real (Drive REST v3, escopo drive.file)
-│   ├── local-drive-driver.ts # simulador em disco (Node: testes/CLI)
+│   ├── firebase-auth.ts      # Firebase Authentication + login Google
+│   ├── firebase-storage.ts   # driver Firestore + índice de partidas abertas
+│   ├── firebase-config.ts    # leitura das quatro variáveis públicas VITE_FIREBASE_*
+│   ├── question-pack-import.ts # validação e importação de JSON local
+│   ├── question-pack-seed.ts # semeia exemplos apenas em caminhos ausentes
+│   ├── local-drive-driver.ts # adaptador em disco (Node: testes/CLI)
 │   ├── local-sim-driver.ts   # simulador em localStorage (navegador/demo)
-│   ├── google-auth.ts        # Google Identity Services
 │   ├── sync-manager.ts       # protocolo descentralizado (manifesto/resultados)
 │   ├── sync-queue.ts         # fila incremental com lote, pausável, persistente
 │   ├── cache-manager.ts      # IndexedDB → localStorage → memória (com avisos)
@@ -75,12 +79,18 @@ src/
 
 | Modo | Quando | Driver |
 |---|---|---|
-| `google-drive` | `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_API_KEY` e `VITE_GOOGLE_PROJECT_NUMBER` configurados; pasta escolhida pelo Picker | `GoogleDriveDriver` |
-| `local-sim` | padrão (dev/demo/GitHub Pages sem credenciais) | `LocalSimDriver` (localStorage) |
+| `firebase` | As quatro variáveis públicas `VITE_FIREBASE_*` estão completas e o utilizador entrou com Google | `FirebaseStorageDriver` |
+| `local-sim` | configuração Firebase ausente ou incompleta | `LocalSimDriver` (localStorage) |
 
 ## Segurança e falhas
 
-- Credenciais nunca em arquivos compartilhados; apenas tokens GIS em memória.
+- A configuração Firebase Web é pública e é incluída no bundle. Não usar service
+  account keys, client secrets ou tokens privados no site.
+- As regras Firestore exigem autenticação, validam campos, limitam conteúdo a
+  menos de 900 KiB UTF-8 e negam exclusões pelo cliente. Qualquer utilizador
+  autenticado partilha o mesmo banco; não há allowlist de amigos.
+- No plano Spark, quota excedida pausa operações até a quota renovar; o app não
+  ativa faturação nem troca automaticamente para Blaze.
 - JSON sempre tratado como dados: `JSON.parse` estrito, renderização como texto
   (nunca HTML), nada de código embutido.
 - Conflito de `packId` entre arquivos ⇒ ambos saem do catálogo jogável + alerta.

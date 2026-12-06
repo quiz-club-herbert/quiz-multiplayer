@@ -2,16 +2,16 @@
 
 Quiz de velocidade para grupos de amigos. Escolha um avatar, monte uma partida
 com várias rodadas e veja o ranking final. O motor continua a medir a resposta
-no dispositivo de cada jogador; quando configurado, o Google Drive sincroniza
-as partidas sem servidor próprio.
+no dispositivo de cada jogador. Com Firebase Spark configurado, o login Google
+e o Cloud Firestore sincronizam partidas entre amigos sem servidor próprio.
 
 ## Rodar localmente
 
     npm ci
     npm run dev
 
-Abra http://localhost:5173. Sem credenciais Google, o app usa dois pacotes de
-exemplo e guarda os resultados no próprio navegador.
+Abra http://localhost:5173. Sem as quatro variáveis Firebase, o app usa dois
+pacotes de exemplo e guarda os dados no próprio navegador.
 
 ## Verificações
 
@@ -20,18 +20,20 @@ exemplo e guarda os resultados no próprio navegador.
     npm run build
     npm run smoke:ui
 
-## Google Drive
+## Firebase Spark
 
-Veja [docs/GOOGLE_DRIVE_SETUP.md](docs/GOOGLE_DRIVE_SETUP.md). O primeiro acesso
-com credenciais pede login e a escolha da pasta do grupo pelo Google Picker. Os
-pacotes JSON podem ser importados pela tela de Administração.
-Antes de usar com o grupo, faça o teste com duas contas Google descrito no guia.
+Veja [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) para criar uma aplicação
+Web, ativar o login Google, publicar as regras do Firestore e configurar o Pages.
+O plano é Spark: sem billing, cartão ou teste pago. O catálogo de exemplos é
+semeado quando falta, e a Administração importa ficheiros JSON locais validados.
+Teste partidas com duas contas Google antes de partilhar o endereço.
 
 ## Publicar no GitHub Pages
 
 Veja [docs/GITHUB_PAGES_SETUP.md](docs/GITHUB_PAGES_SETUP.md). O workflow do
-GitHub Actions valida os pacotes, executa os testes e o smoke test, constrói o
-site e publica a pasta dist/.
+GitHub Actions usa apenas as quatro variáveis públicas Firebase, valida os
+pacotes, executa os testes e o smoke test, constrói o site e publica `dist/`.
+Para GitHub Free, mantenha o repositório público.
 
 ## Avatares
 

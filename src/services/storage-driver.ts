@@ -10,11 +10,20 @@ export interface StoredFile {
   content: string;
   modifiedTime: string;
   parentPath: string;
+  /** Folder paths from the logical root through the immediate parent. */
+  ancestors: string[];
+}
+
+/** Returns each folder path that contains this logical file. */
+export function getAncestorPaths(path: string): string[] {
+  const folders = path.split("/").filter(Boolean);
+  folders.pop();
+  return folders.map((_, index) => folders.slice(0, index + 1).join("/"));
 }
 
 export interface StorageDriver {
   readonly kind: "firebase" | "google-drive" | "local-simulator" | "memory";
-  /** Lista arquivos de uma pasta lógica (não recursivo). */
+  /** Lista os arquivos da pasta lógica e de todas as subpastas, recursivamente. */
   list(folderPath: string): Promise<StoredFile[]>;
   readFile(path: string): Promise<string | null>;
   /** Cria ou sobrescreve (versionamento por revision fica na aplicação). */
@@ -60,7 +69,8 @@ export class MemoryStorageDriver implements StorageDriver {
       id: existing?.id ?? `mem_${path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
       name, path, content,
       modifiedTime: new Date().toISOString(),
-      parentPath
+      parentPath,
+      ancestors: getAncestorPaths(path)
     };
     this.files.set(path, file);
     return file;

@@ -1,4 +1,4 @@
-import type { StorageDriver, StoredFile } from "./storage-driver.js";
+import { getAncestorPaths, type StorageDriver, type StoredFile } from "./storage-driver.js";
 
 /**
  * Simulador do Drive no navegador: a mesma árvore lógica do Drive (seção 3)
@@ -16,8 +16,13 @@ export class LocalSimDriver implements StorageDriver {
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
-        const arr = JSON.parse(raw) as StoredFile[];
-        for (const f of arr) this.files.set(f.path, f);
+        const arr = JSON.parse(raw) as (Omit<StoredFile, "ancestors"> & { ancestors?: string[] })[];
+        for (const f of arr) {
+          this.files.set(f.path, {
+            ...f,
+            ancestors: Array.isArray(f.ancestors) ? f.ancestors : getAncestorPaths(f.path)
+          });
+        }
       }
     } catch { /* storage indisponível: segue em memória */ }
   }
@@ -45,7 +50,8 @@ export class LocalSimDriver implements StorageDriver {
       id: `sim_${path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
       name, path, content,
       modifiedTime: new Date().toISOString(),
-      parentPath: parts.join("/")
+      parentPath: parts.join("/"),
+      ancestors: getAncestorPaths(path)
     };
     this.files.set(path, file);
     this.persist();

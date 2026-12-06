@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
-import type { StorageDriver, StoredFile } from "./storage-driver.js";
+import { getAncestorPaths, type StorageDriver, type StoredFile } from "./storage-driver.js";
 
 /**
  * Simulador local do Google Drive para testes e demonstracao sem internet:
@@ -32,7 +32,8 @@ export class LocalDriveDriver implements StorageDriver {
         path: `${folderPath}/${e.name}`,
         content,
         modifiedTime: st.mtime.toISOString(),
-        parentPath: folderPath
+        parentPath: folderPath,
+        ancestors: getAncestorPaths(`${folderPath}/${e.name}`)
       });
     }
     return out;
@@ -51,7 +52,8 @@ export class LocalDriveDriver implements StorageDriver {
     return {
       id: path, name: basename(path), path, content,
       modifiedTime: new Date().toISOString(),
-      parentPath: dirname(path).split("\\").join("/").replace(this.rootDir, "") || ""
+      parentPath: dirname(path).split("\\").join("/").replace(this.rootDir, "") || "",
+      ancestors: getAncestorPaths(path)
     };
   }
 

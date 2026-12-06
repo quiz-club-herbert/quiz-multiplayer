@@ -1,4 +1,4 @@
-import type { StorageDriver, StoredFile } from "./storage-driver.js";
+import { getAncestorPaths, type StorageDriver, type StoredFile } from "./storage-driver.js";
 
 /**
  * Driver real do Google Drive (API REST v3). Escopo sugerido: drive.file
@@ -110,7 +110,8 @@ export class GoogleDriveDriver implements StorageDriver {
       const content = await this.download(f.id);
       out.push({
         id: f.id, name: f.name, path: `${folderPath}/${f.name}`,
-        content, modifiedTime: f.modifiedTime, parentPath: folderPath
+        content, modifiedTime: f.modifiedTime, parentPath: folderPath,
+        ancestors: getAncestorPaths(`${folderPath}/${f.name}`)
       });
     }
     return out;
@@ -159,7 +160,8 @@ export class GoogleDriveDriver implements StorageDriver {
     return {
       id: saved.id, name, path, content,
       modifiedTime: saved.modifiedTime ?? new Date().toISOString(),
-      parentPath: folderPath
+      parentPath: folderPath,
+      ancestors: getAncestorPaths(path)
     };
   }
 

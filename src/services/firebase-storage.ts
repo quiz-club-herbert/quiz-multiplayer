@@ -9,7 +9,7 @@ import {
   writeBatch,
   type Firestore
 } from "firebase/firestore";
-import type { StorageDriver, StoredFile } from "./storage-driver.js";
+import { getAncestorPaths, type StorageDriver, type StoredFile } from "./storage-driver.js";
 
 export const MAX_FIRESTORE_CONTENT_BYTES = 900 * 1024;
 const FILES_COLLECTION = "files";
@@ -104,7 +104,7 @@ function pathMetadata(path: string) {
   const segments = path.split("/");
   const name = segments.pop()!;
   const parentPath = segments.join("/");
-  const ancestors = segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  const ancestors = getAncestorPaths(path);
   return { name, parentPath, ancestors };
 }
 
@@ -130,7 +130,10 @@ function storedFile(record: FirestoreRecord): StoredFile | null {
     name: data.name,
     content: data.content,
     parentPath: data.parentPath,
-    modifiedTime: data.modifiedTime
+    modifiedTime: data.modifiedTime,
+    ancestors: Array.isArray(data.ancestors)
+      ? data.ancestors.filter((ancestor): ancestor is string => typeof ancestor === "string")
+      : getAncestorPaths(data.path)
   };
 }
 
@@ -174,7 +177,8 @@ export class FirebaseStorageDriver implements StorageDriver {
       name: metadata.name,
       parentPath: metadata.parentPath,
       content,
-      modifiedTime: new Date().toISOString()
+      modifiedTime: new Date().toISOString(),
+      ancestors: metadata.ancestors
     };
     const writes: FirestoreWrite[] = [{
       collection: FILES_COLLECTION,

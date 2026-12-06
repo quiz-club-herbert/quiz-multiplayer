@@ -54,6 +54,7 @@ describe("FirebaseStorageDriver", () => {
       name: "espaco.json",
       path: "perguntas/ciencia/espaco.json",
       parentPath: "perguntas/ciencia",
+      ancestors: ["perguntas", "perguntas/ciencia"],
       content: "{}{}"
     });
     expect(gateway.writes[0][0].id).not.toContain("/");

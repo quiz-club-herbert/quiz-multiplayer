@@ -8,6 +8,19 @@ import { gameScreen } from "./game.js";
 
 /** Tela de partidas abertas + criação + lobby. */
 export async function matchesScreen(root: HTMLElement, app: App) {
+  let hasRealtimeUpdates = false;
+  let active = true;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let unsubscribe: (() => void) | null = null;
+  app.registerScreenCleanup(() => {
+    active = false;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    unsubscribe?.();
+  });
+
   root.append(el("header", { class: "page-heading" }, [
     el("div", {}, [
       el("p", { class: "eyebrow" }, ["ESCOLHE O TEU PRÓXIMO DESAFIO"]),
@@ -20,6 +33,7 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   ]));
 
   const catalog = await app.refreshCatalog();
+  if (!active) return;
   if (catalog.invalid.length > 0) {
     root.append(el("div", { class: "card" }, [
       el("h2", {}, [`⚠️ ${catalog.invalid.length} arquivo(s) de perguntas inválido(s)`]),
@@ -52,6 +66,7 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   root.append(listCard);
 
   function renderMatches(matches: MatchManifest[]) {
+    if (!active) return;
     if (matches.length === 0) {
       listWrap.replaceChildren(el("div", { class: "empty-state" }, [
         el("span", { class: "empty-state-icon", "aria-hidden": "true" }, ["✦"]),
@@ -64,13 +79,14 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   }
 
   async function refreshList() {
-    try { renderMatches(await app.sync.listOpenMatches()); }
-    catch (error) { toast(`Não foi possível carregar partidas: ${(error as Error).message}`); }
+    if (!active) return;
+    try {
+      const matches = await app.sync.listOpenMatches();
+      if (active) renderMatches(matches);
+    } catch (error) {
+      if (active) toast(`Não foi possível carregar partidas: ${(error as Error).message}`);
+    }
   }
-
-  let hasRealtimeUpdates = false;
-  let active = true;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   function matchRow(app: App, m: MatchManifest): HTMLElement {
     const inRoster = app.player ? m.roster.some((r) => r.playerId === app.player!.playerId) : false;
@@ -113,19 +129,13 @@ export async function matchesScreen(root: HTMLElement, app: App) {
     ]);
   }
 
-  const unsubscribe = app.sync.subscribeOpenMatches(
+  unsubscribe = app.sync.subscribeOpenMatches(
     renderMatches,
-    (error) => toast(`A sincronização ao vivo falhou: ${error.message}`)
+    (error) => {
+      if (active) toast(`A sincronização ao vivo falhou: ${error.message}`);
+    }
   );
   hasRealtimeUpdates = unsubscribe !== null;
-  app.registerScreenCleanup(() => {
-    active = false;
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-    unsubscribe?.();
-  });
   if (!unsubscribe) {
     await refreshList();
     if (active) pollTimer = setInterval(() => void refreshList(), 10000);

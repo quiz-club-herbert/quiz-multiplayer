@@ -147,6 +147,18 @@ export class FirebaseStorageDriver implements StorageDriver {
     const folder = normalizedPath(folderPath, true);
     try {
       const records = await this.firestore.queryDocuments(FILES_COLLECTION, folder
+        ? { field: "parentPath", operator: "==", value: folder }
+        : { field: "parentPath", operator: "==", value: "" });
+      return records.map(storedFile).filter((file): file is StoredFile => file !== null);
+    } catch (error) {
+      throw asError(error);
+    }
+  }
+
+  async listDescendants(folderPath: string): Promise<StoredFile[]> {
+    const folder = normalizedPath(folderPath, true);
+    try {
+      const records = await this.firestore.queryDocuments(FILES_COLLECTION, folder
         ? { field: "ancestors", operator: "array-contains", value: folder }
         : undefined);
       return records.map(storedFile).filter((file): file is StoredFile => file !== null);

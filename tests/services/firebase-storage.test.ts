@@ -45,12 +45,13 @@ class FakeFirestoreGateway implements FirestoreGateway {
 }
 
 describe("FirebaseStorageDriver", () => {
-  it("stores normalized file metadata and lists nested descendants", async () => {
+  it("stores ancestry metadata and separates direct children from nested descendants", async () => {
     const gateway = new FakeFirestoreGateway();
     const driver = new FirebaseStorageDriver(gateway);
-    const file = await driver.writeFile("perguntas/ciencia/espaco.json", "{}{}");
+    const nested = await driver.writeFile("perguntas/ciencia/espaco.json", "{}{}");
+    const direct = await driver.writeFile("perguntas/geografia.json", "{\"ok\":true}");
 
-    expect(file).toMatchObject({
+    expect(nested).toMatchObject({
       name: "espaco.json",
       path: "perguntas/ciencia/espaco.json",
       parentPath: "perguntas/ciencia",
@@ -59,7 +60,10 @@ describe("FirebaseStorageDriver", () => {
     });
     expect(gateway.writes[0][0].id).not.toContain("/");
     expect(gateway.writes[0][0].data.ancestors).toEqual(["perguntas", "perguntas/ciencia"]);
-    await expect(driver.list("perguntas")).resolves.toEqual([file]);
+    await expect(driver.list("perguntas")).resolves.toEqual([direct]);
+    await expect(driver.listDescendants("perguntas")).resolves.toEqual(
+      expect.arrayContaining([nested, direct])
+    );
   });
 
   it("reads files by logical path and rejects unsafe paths", async () => {

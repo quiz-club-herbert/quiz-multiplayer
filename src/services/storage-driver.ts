@@ -23,8 +23,10 @@ export function getAncestorPaths(path: string): string[] {
 
 export interface StorageDriver {
   readonly kind: "firebase" | "google-drive" | "local-simulator" | "memory";
-  /** Lista os arquivos da pasta lógica e de todas as subpastas, recursivamente. */
+  /** Lista apenas os arquivos que são filhos diretos da pasta lógica. */
   list(folderPath: string): Promise<StoredFile[]>;
+  /** Lista arquivos filhos diretos e de todas as subpastas, quando suportado. */
+  listDescendants?(folderPath: string): Promise<StoredFile[]>;
   readFile(path: string): Promise<string | null>;
   /** Cria ou sobrescreve (versionamento por revision fica na aplicação). */
   writeFile(path: string, content: string): Promise<StoredFile>;
@@ -50,9 +52,12 @@ export class MemoryStorageDriver implements StorageDriver {
   private files = new Map<string, StoredFile>();
 
   async list(folderPath: string): Promise<StoredFile[]> {
-    const prefix = folderPath.endsWith("/") ? folderPath : folderPath + "/";
-    return [...this.files.values()].filter(
-      (f) => f.parentPath === folderPath || f.path.startsWith(prefix)
+    return [...this.files.values()].filter((file) => file.parentPath === folderPath);
+  }
+
+  async listDescendants(folderPath: string): Promise<StoredFile[]> {
+    return [...this.files.values()].filter((file) =>
+      folderPath ? file.ancestors.includes(folderPath) : true
     );
   }
 

@@ -18,24 +18,40 @@ export class LocalDriveDriver implements StorageDriver {
   }
 
   async list(folderPath: string): Promise<StoredFile[]> {
+    return this.listFiles(folderPath, false);
+  }
+
+  async listDescendants(folderPath: string): Promise<StoredFile[]> {
+    return this.listFiles(folderPath, true);
+  }
+
+  private async listFiles(folderPath: string, recursive: boolean): Promise<StoredFile[]> {
     const dir = this.abs(folderPath);
     if (!existsSync(dir)) return [];
-    const entries = await readdir(dir, { withFileTypes: true });
     const out: StoredFile[] = [];
-    for (const e of entries) {
-      if (!e.isFile()) continue;
-      const full = join(dir, e.name);
-      const [content, st] = await Promise.all([readFile(full, "utf-8"), stat(full)]);
-      out.push({
-        id: `${folderPath}/${e.name}`,
-        name: e.name,
-        path: `${folderPath}/${e.name}`,
-        content,
-        modifiedTime: st.mtime.toISOString(),
-        parentPath: folderPath,
-        ancestors: getAncestorPaths(`${folderPath}/${e.name}`)
-      });
-    }
+    const visit = async (absoluteFolder: string, logicalFolder: string): Promise<void> => {
+      const entries = await readdir(absoluteFolder, { withFileTypes: true });
+      for (const entry of entries) {
+        const logicalPath = [logicalFolder, entry.name].filter(Boolean).join("/");
+        const fullPath = join(absoluteFolder, entry.name);
+        if (entry.isDirectory()) {
+          if (recursive) await visit(fullPath, logicalPath);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const [content, fileStat] = await Promise.all([readFile(fullPath, "utf-8"), stat(fullPath)]);
+        out.push({
+          id: logicalPath,
+          name: entry.name,
+          path: logicalPath,
+          content,
+          modifiedTime: fileStat.mtime.toISOString(),
+          parentPath: logicalFolder,
+          ancestors: getAncestorPaths(logicalPath)
+        });
+      }
+    };
+    await visit(dir, folderPath);
     return out;
   }
 

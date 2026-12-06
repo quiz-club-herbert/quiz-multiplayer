@@ -33,9 +33,14 @@ export class LocalSimDriver implements StorageDriver {
   }
 
   async list(folderPath: string): Promise<StoredFile[]> {
-    const prefix = folderPath ? folderPath + "/" : "";
     return [...this.files.values()].filter((f) =>
-      folderPath ? f.path.startsWith(prefix) : !f.path.includes("/")
+      f.parentPath === folderPath
+    );
+  }
+
+  async listDescendants(folderPath: string): Promise<StoredFile[]> {
+    return [...this.files.values()].filter((f) =>
+      folderPath ? f.ancestors.includes(folderPath) : true
     );
   }
 

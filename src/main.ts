@@ -7,7 +7,7 @@ const renderHome = async (root: HTMLElement, app: App) => {
   await homeScreen(root, app);
 };
 
-function renderFirebaseLogin(root: HTMLElement, app: App) {
+function renderFirebaseLogin(root: HTMLElement, app: App, initialStatus = "") {
   const screen = document.createElement("div");
   screen.className = "screen auth-screen";
   const header = document.createElement("header");
@@ -21,21 +21,34 @@ function renderFirebaseLogin(root: HTMLElement, app: App) {
   card.className = "card auth-card";
   card.innerHTML = `
     <p class="eyebrow">A TUA PRÓXIMA RODADA COMEÇA AQUI</p>
-    <h1 class="hero-title">Liga-te ao teu grupo.</h1>
-    <p class="hero-description">Entra com o Google para encontrar partidas e sincronizar os resultados no Firebase.</p>
-    <div class="center mt"><button class="play-button" id="btn-login"><span>Entrar com Google</span><span class="button-arrow" aria-hidden="true">↗</span></button></div>
+    <h1 class="hero-title">Entra no teu grupo.</h1>
+    <p class="hero-description">Usa o nome e a senha que o administrador criou para ti.</p>
+    <form id="member-login" class="auth-form">
+      <label class="field-label" for="account-name">Nome de acesso</label>
+      <input id="account-name" name="username" type="text" minlength="3" maxlength="20" autocomplete="username" required>
+      <label class="field-label" for="account-password">Senha</label>
+      <input id="account-password" name="password" type="password" autocomplete="current-password" required>
+      <button class="play-button mt" id="btn-login" type="submit"><span>Entrar no Quiz</span><span class="button-arrow" aria-hidden="true">↗</span></button>
+    </form>
+    <p class="muted center mt">Só o administrador cria contas. Se esqueceres a senha, pede para redefini-la.</p>
+    <div class="auth-admin-divider"><span>Administrador</span></div>
+    <div class="center"><button class="secondary-button" id="btn-admin-login" type="button">Entrar com a conta Google admin</button></div>
     <p class="muted center mt" id="login-status" role="status" aria-live="polite"></p>`;
   screen.append(header, card);
   root.replaceChildren(screen);
 
-  card.querySelector<HTMLButtonElement>("#btn-login")!.addEventListener("click", async (event) => {
-    const button = event.currentTarget as HTMLButtonElement;
-    const status = card.querySelector<HTMLElement>("#login-status")!;
+  const status = card.querySelector<HTMLElement>("#login-status")!;
+  status.textContent = initialStatus;
+
+  async function completeSignIn(button: HTMLButtonElement) {
     button.disabled = true;
     try {
       status.textContent = "A autenticar...";
-      await app.auth!.signIn();
       await app.auth!.waitForUser();
+      if (!await app.auth!.isCurrentUserAllowed()) {
+        await app.auth!.signOut();
+        throw new Error("Esta conta ainda não foi convidada. Pede ao administrador para criar o teu acesso.");
+      }
       status.textContent = "A preparar a sala...";
       try { await app.ensureBundledQuestionPacks(); }
       catch (error) {
@@ -43,8 +56,45 @@ function renderFirebaseLogin(root: HTMLElement, app: App) {
       }
       await app.navigate(renderHome);
     } catch (error) {
-      status.textContent = `Erro: ${(error as Error).message}`;
+      const code = (error as { code?: string }).code ?? "";
+      const message = ["auth/invalid-credential", "auth/user-not-found", "auth/wrong-password"]
+        .includes(code)
+        ? "Nome ou senha incorretos."
+        : (error as Error).message;
+      status.textContent = message;
       button.disabled = false;
+    }
+  }
+
+  const memberForm = card.querySelector<HTMLFormElement>("#member-login")!;
+  memberForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = card.querySelector<HTMLInputElement>("#account-name")!.value;
+    const password = card.querySelector<HTMLInputElement>("#account-password")!.value;
+    const button = card.querySelector<HTMLButtonElement>("#btn-login")!;
+    button.disabled = true;
+    try {
+      await app.auth!.signInWithUsername(username, password);
+      await completeSignIn(button);
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "";
+      status.textContent = ["auth/invalid-credential", "auth/user-not-found", "auth/wrong-password"]
+        .includes(code)
+        ? "Nome ou senha incorretos."
+        : (error as Error).message;
+      button.disabled = false;
+    }
+  });
+
+  const adminButton = card.querySelector<HTMLButtonElement>("#btn-admin-login")!;
+  adminButton.addEventListener("click", async () => {
+    adminButton.disabled = true;
+    try {
+      await app.auth!.signIn();
+      await completeSignIn(adminButton);
+    } catch (error) {
+      status.textContent = (error as Error).message;
+      adminButton.disabled = false;
     }
   });
 }
@@ -64,8 +114,21 @@ async function bootstrap() {
   const app = await createApp(canvas);
   await persistSettings(app);
 
-  if (app.mode === "firebase" && app.auth && !app.auth.currentUser) {
-    renderFirebaseLogin(root, app);
+  if (app.mode === "firebase" && app.auth) {
+    if (app.auth.currentUser) {
+      if (await app.auth.isCurrentUserAllowed()) {
+        try { await app.ensureBundledQuestionPacks(); }
+        catch (error) {
+          app.storageWarning = `Firebase ligado, mas não foi possível preparar os pacotes de exemplo: ${(error as Error).message}`;
+        }
+        await app.navigate(renderHome);
+      } else {
+        await app.auth.signOut();
+        renderFirebaseLogin(root, app, "Esta conta ainda não foi convidada. Pede ao administrador para criar o teu acesso.");
+      }
+    } else {
+      renderFirebaseLogin(root, app);
+    }
     return;
   }
 

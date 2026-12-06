@@ -4,13 +4,13 @@ Quiz de velocidade para grupos de amigos. Escolha um avatar, monte partidas em v
 
 ## Estado da versão online
 
-O GitHub Pages está publicado e o workflow passou por testes, validação dos pacotes, build e smoke test. A publicação atual não tem variáveis Firebase, por isso abre em modo de demonstração e guarda os dados no próprio navegador. Ainda não há partidas partilhadas.
+O GitHub Pages está publicado e o workflow passou por testes, validação dos pacotes, build e smoke test. A publicação atual abre em modo de demonstração enquanto o Worker de administração e a configuração final do Firebase não forem publicados. Ainda não há partidas partilhadas.
 
 ## Login e acesso às partidas
 
 O requisito é ter contas criadas pelo administrador, login por nome e senha, mudança de senha pelo próprio jogador e redefinição pelo administrador. O Firebase continua no plano Spark, sem faturação, cartão ou teste pago. O login Google não foi ativado e as regras do Firestore permanecem fechadas até o fluxo privado estar pronto.
 
-O Firebase Auth oferece senha associada a email; para mostrar apenas nomes no jogo será necessário um alias interno e operações administrativas num ambiente confiável. Não colocar credenciais de administrador no JavaScript público. Cloud Functions foram excluídas porque o deploy exige Blaze.
+O Firebase Auth associa senha a um email interno; o jogador vê apenas o nome. As contas são criadas pelo administrador, podem mudar a própria senha, e o admin pode redefinir ou revogar acesso. Operações administrativas passam pelo Worker em `workers/firebase-admin-api`, sem credenciais no JavaScript público. Cloud Functions foram excluídas porque o deploy exige Blaze. Consulte [Firebase Spark e login privado](docs/FIREBASE_SETUP.md) antes de ativar o serviço.
 
 ## Rodar localmente
 

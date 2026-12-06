@@ -7,14 +7,18 @@ describe("Firebase web configuration", () => {
       VITE_FIREBASE_API_KEY: " api-key ",
       VITE_FIREBASE_AUTH_DOMAIN: "quiz.firebaseapp.com",
       VITE_FIREBASE_PROJECT_ID: "quiz-project",
-      VITE_FIREBASE_APP_ID: "app-id"
+      VITE_FIREBASE_APP_ID: "app-id",
+      VITE_QUIZ_ADMIN_EMAIL: " QQuizHerbert@GMAIL.COM ",
+      VITE_FIREBASE_ADMIN_API_URL: " https://quiz-admin.workers.dev/ "
     })).toEqual({
       status: "ready",
       config: {
         apiKey: "api-key",
         authDomain: "quiz.firebaseapp.com",
         projectId: "quiz-project",
-        appId: "app-id"
+        appId: "app-id",
+        adminEmail: "qquizherbert@gmail.com",
+        adminApiUrl: "https://quiz-admin.workers.dev"
       }
     });
   });

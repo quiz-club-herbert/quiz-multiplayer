@@ -329,7 +329,21 @@ button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-v
 .auth-card { max-width: 600px; margin: min(9vh, 85px) auto 0; padding: clamp(26px, 5vw, 50px); text-align: center; }
 .auth-card .hero-title { font-size: clamp(2.3rem, 6vw, 3.9rem); }
 .auth-card .hero-description { margin-inline: auto; }
-.auth-card .play-button { margin: 23px auto 0; }
+.auth-form { display: grid; gap: 9px; max-width: 420px; margin: 26px auto 0; text-align: left; }
+.auth-form .field-label { margin-top: 6px; }
+.auth-form .play-button { width: 100%; margin: 12px 0 0; }
+.auth-admin-divider { display: flex; align-items: center; gap: 12px; max-width: 420px; margin: 24px auto 16px; color: #a0a3ae; font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
+.auth-admin-divider::before, .auth-admin-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.invited-members-card { display: grid; gap: 14px; }
+.member-create-form { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: #faf9ff; }
+.member-create-form .field-label { margin: 0; }
+.member-create-form .play-button { min-height: 48px; margin: 0; padding-inline: 18px; }
+.invited-members-list { display: grid; gap: 9px; }
+.invited-member-row { display: grid; grid-template-columns: minmax(100px, 0.8fr) minmax(120px, 1fr) auto auto; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; }
+.invited-member-row .secondary-button, .invited-member-row .danger { min-height: 42px; white-space: nowrap; }
+.password-change-form { display: grid; gap: 9px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.password-change-form h3 { margin: 0 0 4px; font-size: 1rem; }
+.password-change-form .field-label { margin: 3px 0 0; }
 .list-item { display: flex; align-items: center; gap: 14px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 14px; background: white; animation: item-enter 320ms var(--ease-pop) both; }
 
 /* Toasts and utility states */
@@ -347,6 +361,12 @@ button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-v
   .ranking-row { grid-template-columns: 32px 42px minmax(80px, 1fr) auto; }
   .ranking-row .speed { grid-column: 3; grid-row: 2; }
   .ranking-row .pts { grid-column: 4; grid-row: 1 / span 2; }
+}
+
+@media (max-width: 640px) {
+  .member-create-form { grid-template-columns: 1fr; align-items: stretch; }
+  .invited-member-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .invited-member-row strong { grid-column: 1 / -1; }
 }
 @media (max-width: 600px) {
   .screen { width: calc(100% - 24px); padding: 10px 0 36px; }

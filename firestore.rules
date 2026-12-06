@@ -2,7 +2,70 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Fail closed until invited-user membership and admin operations are ready.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'qquizherbert@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isActiveMember() {
+      let memberPath = /databases/$(database)/documents/members/$(request.auth.uid);
+      return request.auth != null
+        && exists(memberPath)
+        && get(memberPath).data.active == true
+        && request.auth.token.auth_time > get(memberPath).data.validAfter;
+    }
+
+    function canPlay() {
+      return isAdmin() || isActiveMember();
+    }
+
+    match /members/{uid} {
+      allow get: if isAdmin() || (
+        request.auth != null
+        && request.auth.uid == uid
+        && resource.data.active == true
+        && request.auth.token.auth_time > resource.data.validAfter
+      );
+      allow list: if isAdmin();
+      // Membership is managed only by the authenticated admin Worker.
+      allow create, update, delete: if false;
+    }
+
+    match /files/{fileId} {
+      allow read: if canPlay();
+      allow create, update: if canPlay()
+        && request.resource.data.keys().hasOnly([
+          'id', 'path', 'name', 'content', 'parentPath', 'modifiedTime', 'ancestors'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id', 'path', 'name', 'content', 'parentPath', 'modifiedTime', 'ancestors'
+        ])
+        && request.resource.data.id == fileId
+        && request.resource.data.path is string
+        && request.resource.data.name is string
+        && request.resource.data.content is string
+        && request.resource.data.content.size() <= 921600
+        && request.resource.data.parentPath is string
+        && request.resource.data.modifiedTime is string
+        && request.resource.data.ancestors is list
+        && (isAdmin() || request.resource.data.path.matches('^partidas/.*'));
+      allow delete: if false;
+    }
+
+    match /openMatches/{matchId} {
+      allow read: if canPlay();
+      allow create, update: if canPlay()
+        && request.resource.data.keys().hasOnly(['matchId', 'open', 'manifest', 'modifiedTime'])
+        && request.resource.data.keys().hasAll(['matchId', 'open', 'manifest', 'modifiedTime'])
+        && request.resource.data.matchId is string
+        && request.resource.data.matchId == matchId
+        && request.resource.data.open is bool
+        && request.resource.data.manifest is string
+        && request.resource.data.modifiedTime is string;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

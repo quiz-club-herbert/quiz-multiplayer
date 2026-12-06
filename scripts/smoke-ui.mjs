@@ -90,6 +90,7 @@ async function captureResponsive(name) {
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+let firebaseLoginMode = false;
 
 const step = async (name, fn) => {
   try { await fn(); console.log(`✅ ${name}`); }
@@ -98,7 +99,14 @@ const step = async (name, fn) => {
 
 await step("carregar página inicial", async () => {
   await page.goto("http://localhost:4599/");
-  await page.waitForSelector(".welcome-hero .hero-title", { timeout: 10000 });
+  await page.waitForFunction(() =>
+    Boolean(document.querySelector(".welcome-hero .hero-title") || document.querySelector("#member-login")),
+    null,
+    { timeout: 10000 }
+  );
+  firebaseLoginMode = await page.locator("#member-login").count() > 0;
+  if (firebaseLoginMode) return;
+
   const avatars = page.locator(".avatar-option-image");
   if (await avatars.count() !== 10) throw new Error("o elenco não mostra os dez avatares");
   await avatars.evaluateAll((images) => images.forEach((image) => { image.loading = "eager"; }));
@@ -109,6 +117,17 @@ await step("carregar página inicial", async () => {
   await captureResponsive("profile");
 });
 
+if (firebaseLoginMode) {
+  await step("renderizar login privado", async () => {
+    if (!await page.locator("#account-name").isVisible()) throw new Error("campo de nome ausente");
+    if (!await page.locator("#account-password").isVisible()) throw new Error("campo de senha ausente");
+    if (!await page.locator("#btn-admin-login").isVisible()) throw new Error("botão do administrador ausente");
+    if (/registar|criar conta/i.test(await page.locator("body").innerText())) {
+      throw new Error("a tela não pode oferecer cadastro público");
+    }
+    await captureResponsive("firebase-login");
+  });
+} else {
 await step("respeitar movimento reduzido", async () => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const duration = await page.locator(".hero-mascot").evaluate((image) =>
@@ -184,6 +203,7 @@ await step("ranking exibido", async () => {
   await page.waitForSelector("text=Pontuação oficial", { timeout: 5000 });
   await captureResponsive("results");
 });
+}
 
 const realErrors = errors.filter((e) => !/favicon|DevTools/i.test(e));
 if (realErrors.length > 0) {

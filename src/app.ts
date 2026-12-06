@@ -1,6 +1,7 @@
 import type { StorageDriver } from "./services/storage-driver.js";
 import { LocalSimDriver } from "./services/local-sim-driver.js";
 import type { FirebaseAuthService } from "./services/firebase-auth.js";
+import { FirebaseAdminApiClient } from "./services/firebase-admin-api.js";
 import { readFirebaseConfig } from "./services/firebase-config.js";
 import { importQuestionPack } from "./services/question-pack-import.js";
 import { seedBundledQuestionPacks } from "./services/question-pack-seed.js";
@@ -22,6 +23,7 @@ export interface AppSettings {
 export interface App {
   driver: StorageDriver;
   auth: FirebaseAuthService | null;
+  adminApi: FirebaseAdminApiClient | null;
   sync: SyncManager;
   cache: CacheManager;
   sfx: Sfx;
@@ -87,6 +89,7 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
 
   let driver: StorageDriver;
   let auth: FirebaseAuthService | null = null;
+  let adminApi: FirebaseAdminApiClient | null = null;
   let mode: "firebase" | "local-sim";
 
   if (configResult.status === "ready") {
@@ -99,7 +102,13 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
     const firebaseApp = firebaseAppSdk.getApps().some((app) => app.name === "[DEFAULT]")
       ? firebaseAppSdk.getApp()
       : firebaseAppSdk.initializeApp(configResult.config);
-    auth = firebaseAuth.createFirebaseAuth(firebaseApp);
+    auth = firebaseAuth.createFirebaseAuth(firebaseApp, configResult.config.adminEmail);
+    if (configResult.config.adminApiUrl) {
+      adminApi = new FirebaseAdminApiClient(
+        configResult.config.adminApiUrl,
+        () => auth!.getIdToken()
+      );
+    }
     driver = new firebaseStorage.FirebaseStorageDriver(
       firebaseStorage.createFirestoreGateway(firestoreSdk.getFirestore(firebaseApp))
     );
@@ -121,7 +130,7 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   let bundledSeedPromise: Promise<void> | null = null;
 
   const app: App = {
-    driver, auth, sync, cache, sfx, particles, settings, player,
+    driver, auth, adminApi, sync, cache, sfx, particles, settings, player,
     catalog: null, mode,
     storageWarning: configResult.status === "partial" ? configResult.warning : undefined,
     async navigate(render) {
@@ -167,13 +176,6 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
       return app.catalog;
     }
   };
-
-  if (mode === "firebase" && auth?.currentUser) {
-    try { await app.ensureBundledQuestionPacks(); }
-    catch (error) {
-      app.storageWarning = `Firebase ligado, mas não foi possível preparar os pacotes de exemplo: ${(error as Error).message}`;
-    }
-  }
 
   particles.quality = settings.quality;
   particles.enabled = !settings.reduceMotion &&

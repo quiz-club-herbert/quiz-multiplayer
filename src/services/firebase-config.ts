@@ -3,6 +3,8 @@ export interface FirebaseWebConfig {
   authDomain: string;
   projectId: string;
   appId: string;
+  adminEmail: string;
+  adminApiUrl: string | null;
 }
 
 export type FirebaseConfigResult =
@@ -41,7 +43,9 @@ export function readFirebaseConfig(
       apiKey: values.VITE_FIREBASE_API_KEY,
       authDomain: values.VITE_FIREBASE_AUTH_DOMAIN,
       projectId: values.VITE_FIREBASE_PROJECT_ID,
-      appId: values.VITE_FIREBASE_APP_ID
+      appId: values.VITE_FIREBASE_APP_ID,
+      adminEmail: env.VITE_QUIZ_ADMIN_EMAIL?.trim().toLowerCase() || "qquizherbert@gmail.com",
+      adminApiUrl: env.VITE_FIREBASE_ADMIN_API_URL?.trim().replace(/\/+$/, "") || null
     }
   };
 }

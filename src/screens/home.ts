@@ -191,16 +191,7 @@ function renderDashboard(root: HTMLElement, app: App) {
   const muteToggle = el("input", { type: "checkbox", "aria-label": "Silenciar sons" });
   muteToggle.checked = app.settings.muted;
 
-  const settings = el("details", { class: "card settings-panel" }, [
-    el("summary", { class: "settings-summary" }, [
-      el("span", { class: "mini-icon settings-icon", "aria-hidden": "true" }, ["⚙"]),
-      el("span", { class: "dashboard-card-copy" }, [
-        el("strong", {}, ["Ajustes rápidos"]),
-        el("span", { class: "muted" }, ["Movimento, som e fluidez"])
-      ]),
-      el("span", { class: "settings-chevron", "aria-hidden": "true" }, ["⌄"])
-    ]),
-    el("div", { class: "settings-content" }, [
+  const settingsContent = el("div", { class: "settings-content" }, [
       el("label", { class: "field-label", for: "visual-quality" }, ["Qualidade visual"]),
       Object.assign(qualitySelect, { id: "visual-quality" }),
       el("label", { class: "switch-row" }, [
@@ -222,10 +213,78 @@ function renderDashboard(root: HTMLElement, app: App) {
           toast("Ajustes guardados.");
         }
       }, ["Guardar ajustes"])
-    ])
+    ]);
+
+  if (app.mode === "firebase" && app.auth?.currentUser?.email?.endsWith("@members.quiz-club.invalid")) {
+    const oldPassword = el("input", {
+      type: "password", autocomplete: "current-password", required: true,
+      "aria-label": "Senha atual"
+    });
+    const newPassword = el("input", {
+      type: "password", autocomplete: "new-password", minlength: "10", maxlength: "128", required: true,
+      "aria-label": "Nova senha", placeholder: "Pelo menos 10 caracteres"
+    });
+    const confirmPassword = el("input", {
+      type: "password", autocomplete: "new-password", minlength: "10", maxlength: "128", required: true,
+      "aria-label": "Confirmar nova senha", placeholder: "Repete a nova senha"
+    });
+    const passwordStatus = el("p", { class: "muted", role: "status", "aria-live": "polite" }, []);
+    const changeForm = el("form", { class: "password-change-form" }, [
+      el("h3", {}, ["Mudar senha"]),
+      el("label", { class: "field-label" }, ["Senha atual", oldPassword]),
+      el("label", { class: "field-label" }, ["Nova senha", newPassword]),
+      el("label", { class: "field-label" }, ["Confirmar nova senha", confirmPassword]),
+      el("button", { class: "secondary-button mt", type: "submit" }, ["Guardar nova senha"]),
+      passwordStatus
+    ]);
+    changeForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (newPassword.value.length < 10 || newPassword.value.length > 128) {
+        passwordStatus.textContent = "A nova senha precisa de 10 a 128 caracteres.";
+        return;
+      }
+      if (newPassword.value !== confirmPassword.value) {
+        passwordStatus.textContent = "As novas senhas não coincidem.";
+        confirmPassword.focus();
+        return;
+      }
+      const button = changeForm.querySelector<HTMLButtonElement>("button[type=submit]")!;
+      button.disabled = true;
+      passwordStatus.textContent = "A guardar…";
+      try {
+        await app.auth!.changeOwnPassword(oldPassword.value, newPassword.value);
+        oldPassword.value = "";
+        newPassword.value = "";
+        confirmPassword.value = "";
+        passwordStatus.textContent = "Senha alterada. Usa a nova senha no próximo acesso.";
+      } catch (error) {
+        const code = (error as { code?: string }).code ?? "";
+        passwordStatus.textContent = code === "auth/requires-recent-login"
+          ? "Entra novamente e tenta mudar a senha outra vez."
+          : (error as Error).message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    settingsContent.append(changeForm);
+  }
+
+  const settings = el("details", { class: "card settings-panel" }, [
+    el("summary", { class: "settings-summary" }, [
+      el("span", { class: "mini-icon settings-icon", "aria-hidden": "true" }, ["⚙"]),
+      el("span", { class: "dashboard-card-copy" }, [
+        el("strong", {}, ["Ajustes rápidos"]),
+        el("span", { class: "muted" }, ["Movimento, som e fluidez"])
+      ]),
+      el("span", { class: "settings-chevron", "aria-hidden": "true" }, ["⌄"])
+    ]),
+    settingsContent
   ]);
 
-  root.append(hero, el("section", { class: "dashboard-tools" }, [adminCard, settings]));
+  const dashboardTools = app.mode !== "firebase" || app.auth?.isAdmin
+    ? el("section", { class: "dashboard-tools" }, [adminCard, settings])
+    : el("section", { class: "dashboard-tools" }, [settings]);
+  root.append(hero, dashboardTools);
 
   if (app.auth?.isConfigured) {
     root.append(el("div", { class: "account-actions" }, [

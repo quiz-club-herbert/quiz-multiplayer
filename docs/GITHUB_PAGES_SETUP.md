@@ -20,9 +20,11 @@ A publicação começa automaticamente. Acompanhe **Actions → Deploy Quiz Club
 
 ## Firebase ainda não está ligado ao Pages
 
-O site publicado continua em demonstração. Não adicione as variáveis `VITE_FIREBASE_*` até o acesso por convidados, criação de utilizadores, mudança de senha e redefinição administrativa estarem configurados e as regras do Firestore estarem fechadas para outros utilizadores.
+O site publicado continua em demonstração. Não adicione as variáveis `VITE_FIREBASE_*` até o Worker administrativo estar publicado, os provedores de login estarem definidos e as regras do Firestore estarem aplicadas.
 
-O projeto Firebase `quiz-club-516904` permanece no Spark. Não ative faturação, cartão, trial ou Blaze. Veja [docs/FIREBASE_SETUP.md](FIREBASE_SETUP.md) para o estado atual do Firebase e por que a configuração de login ainda está pendente.
+O projeto Firebase `quiz-club-516904` permanece no Spark. Não ative faturação, cartão, trial ou Blaze. Veja [docs/FIREBASE_SETUP.md](FIREBASE_SETUP.md) para configurar Firebase e o Worker sem adicionar credenciais administrativas ao GitHub.
+
+Depois do Worker pronto, defina em **Settings → Secrets and variables → Actions → Variables** os quatro valores Web Firebase, `VITE_QUIZ_ADMIN_EMAIL` e `VITE_FIREBASE_ADMIN_API_URL`. São configurações públicas necessárias ao build do site; a chave privada de service account fica apenas em Cloudflare Worker Secrets.
 
 ## Segurança do repositório
 

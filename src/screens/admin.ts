@@ -7,6 +7,14 @@ import { el, toast } from "../components/ui.js";
  * Permissões reais dependem do modelo de autenticação e das regras Firestore.
  */
 export async function adminScreen(root: HTMLElement, app: App) {
+  if (app.mode === "firebase" && !app.auth?.isAdmin) {
+    root.replaceChildren(el("section", { class: "card" }, [
+      el("h1", {}, ["Acesso reservado"]),
+      el("p", { class: "muted" }, ["Esta área só está disponível para a conta administradora."])
+    ]));
+    return;
+  }
+
   root.append(el("header", { class: "page-heading" }, [
     el("div", {}, [
       el("p", { class: "eyebrow" }, ["FERRAMENTAS DO GRUPO"]),
@@ -17,6 +25,8 @@ export async function adminScreen(root: HTMLElement, app: App) {
       await homeScreen(r, a);
     }) }, ["← Início"])
   ]));
+
+  if (app.auth?.isAdmin) root.append(await invitedMembersCard(app));
 
   const catalog = await app.refreshCatalog();
 
@@ -131,4 +141,116 @@ export async function adminScreen(root: HTMLElement, app: App) {
       `modo: ${app.mode} · armazenamento: ${app.driver.kind}`
     ])
   ]));
+}
+
+async function invitedMembersCard(app: App): Promise<HTMLElement> {
+  const card = el("section", { class: "card invited-members-card" }, [
+    el("h2", {}, ["Contas convidadas"]),
+    el("p", { class: "muted" }, ["Cria uma conta por jogador. Cada pessoa pode mudar a própria senha; tu podes redefini-la ou revogar o acesso."])
+  ]);
+  if (!app.adminApi) {
+    card.append(el("p", { class: "storage-notice", role: "status" }, [
+      "O serviço seguro de gestão de contas ainda não está configurado."
+    ]));
+    return card;
+  }
+
+  const status = el("p", { class: "muted", role: "status", "aria-live": "polite" }, []);
+  const membersList = el("div", { class: "invited-members-list" }, []);
+  const username = el("input", {
+    type: "text", minlength: "3", maxlength: "20", autocomplete: "off",
+    placeholder: "ex.: ana_7", "aria-label": "Nome de acesso do novo jogador", required: true
+  });
+  const initialPassword = el("input", {
+    type: "password", minlength: "10", maxlength: "128", autocomplete: "new-password",
+    placeholder: "Mínimo de 10 caracteres", "aria-label": "Senha inicial", required: true
+  });
+  const createForm = el("form", { class: "member-create-form" }, [
+    el("label", { class: "field-label" }, ["Nome de acesso", username]),
+    el("label", { class: "field-label" }, ["Senha inicial", initialPassword]),
+    el("button", { class: "play-button", type: "submit" }, ["Criar conta"])
+  ]);
+  createForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = createForm.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    if (initialPassword.value.length < 10) {
+      status.textContent = "A senha inicial precisa de pelo menos 10 caracteres.";
+      initialPassword.focus();
+      return;
+    }
+    button.disabled = true;
+    status.textContent = "A criar a conta…";
+    try {
+      const created = await app.adminApi!.createMember(username.value, initialPassword.value);
+      initialPassword.value = "";
+      username.value = "";
+      status.textContent = `Conta ${created.username} criada. Entrega a senha inicial ao jogador em privado.`;
+      await refreshMembers();
+    } catch (error) {
+      status.textContent = (error as Error).message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  async function refreshMembers() {
+    try {
+      const members = await app.adminApi!.listMembers();
+      if (members.length === 0) {
+        membersList.replaceChildren(el("p", { class: "muted" }, ["Ainda não há contas convidadas."]));
+        return;
+      }
+      membersList.replaceChildren(...members.map((member) => {
+        const newPassword = el("input", {
+          type: "password", minlength: "10", maxlength: "128", autocomplete: "new-password",
+          placeholder: "Nova senha", "aria-label": `Nova senha para ${member.username}`
+        });
+        const reset = el("button", { class: "secondary-button", type: "button" }, ["Redefinir senha"]);
+        const remove = el("button", { class: "danger", type: "button" }, ["Revogar acesso"]);
+        reset.addEventListener("click", async () => {
+          if (newPassword.value.length < 10) {
+            status.textContent = "A nova senha precisa de pelo menos 10 caracteres.";
+            newPassword.focus();
+            return;
+          }
+          reset.disabled = true;
+          try {
+            await app.adminApi!.resetPassword(member.uid, newPassword.value);
+            newPassword.value = "";
+            status.textContent = `Senha de ${member.username} redefinida.`;
+          } catch (error) {
+            status.textContent = (error as Error).message;
+          } finally {
+            reset.disabled = false;
+          }
+        });
+        remove.addEventListener("click", async () => {
+          if (!confirm(`Revogar o acesso de ${member.username}?`)) return;
+          remove.disabled = true;
+          try {
+            await app.adminApi!.removeMember(member.uid);
+            status.textContent = `Acesso de ${member.username} revogado.`;
+            await refreshMembers();
+          } catch (error) {
+            status.textContent = (error as Error).message;
+            remove.disabled = false;
+          }
+        });
+        return el("div", { class: "invited-member-row" }, [
+          el("strong", {}, [member.username, member.active === false ? " · revogada" : ""]),
+          newPassword,
+          reset,
+          remove
+        ]);
+      }));
+    } catch (error) {
+      membersList.replaceChildren(el("p", { class: "error-text", role: "status" }, [
+        `Não foi possível carregar as contas. ${(error as Error).message}`
+      ]));
+    }
+  }
+
+  card.append(createForm, status, membersList);
+  await refreshMembers();
+  return card;
 }

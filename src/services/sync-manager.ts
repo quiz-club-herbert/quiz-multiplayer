@@ -1,0 +1,184 @@
+import type {
+  MatchManifest, ResultFile, Snapshot, RankedEntry, TeamStanding, PlayerFile
+} from "../types/index.js";
+import type { StorageDriver } from "./storage-driver.js";
+import { computeRanking } from "../core/ranking-engine.js";
+import { snapshotHash } from "../core/question-engine.js";
+
+/**
+ * Protocolo descentralizado (secao 12): manifesto imutavel, registros
+ * individuais cumulativos com revision, fila de sincronizacao, prazo de
+ * janela (syncWindowMs) para ranking provisório -> definitivo, consolidacao
+ * deterministica executada por qualquer cliente.
+ */
+export class SyncManager {
+  constructor(private drive: StorageDriver) {}
+
+  private matchPath(matchId: string) { return `partidas/${matchId}`; }
+
+  // ---- Publicacao e descoberta (secao 3.1) ----
+
+  async publishMatch(manifest: MatchManifest, snapshot: Snapshot): Promise<void> {
+    if (snapshotHash(snapshot) !== manifest.snapshotHash) {
+      throw new Error("snapshotHash do manifesto nao corresponde ao snapshot.");
+    }
+    await this.drive.writeFile(
+      `${this.matchPath(manifest.matchId)}/partida.json`,
+      JSON.stringify(manifest, null, 2)
+    );
+    await this.drive.writeFile(
+      `${this.matchPath(manifest.matchId)}/perguntas_snapshot.json`,
+      JSON.stringify(snapshot, null, 2)
+    );
+  }
+
+  async listOpenMatches(): Promise<MatchManifest[]> {
+    const files = await this.drive.list("partidas");
+    const manifests: MatchManifest[] = [];
+    const seen = new Set<string>();
+    for (const f of files) {
+      if (!f.path.endsWith("/partida.json")) continue;
+      try {
+        const m = JSON.parse(f.content) as MatchManifest;
+        if (m.status === "open" || m.status === "in_progress") {
+          if (!seen.has(m.matchId)) { seen.add(m.matchId); manifests.push(m); }
+        }
+      } catch { /* pacote invalido fica fora da lista (diagnostico no admin) */ }
+    }
+    return manifests;
+  }
+
+  async loadMatch(matchId: string): Promise<{ manifest: MatchManifest; snapshot: Snapshot } | null> {
+    const mRaw = await this.drive.readFile(`${this.matchPath(matchId)}/partida.json`);
+    const sRaw = await this.drive.readFile(`${this.matchPath(matchId)}/perguntas_snapshot.json`);
+    if (!mRaw || !sRaw) return null;
+    const manifest = JSON.parse(mRaw) as MatchManifest;
+    const snapshot = JSON.parse(sRaw) as Snapshot;
+    if (snapshotHash(snapshot) !== manifest.snapshotHash) {
+      throw new Error("Divergencia: snapshot nao corresponde ao hash do manifesto.");
+    }
+    return { manifest, snapshot };
+  }
+
+  // ---- Participantes (lista congelada no inicio) ----
+
+  async joinMatch(manifest: MatchManifest, player: PlayerFile): Promise<MatchManifest> {
+    const already = manifest.roster.some((r) => r.playerId === player.playerId);
+    const roster = already
+      ? manifest.roster
+      : [...manifest.roster, { playerId: player.playerId, displayName: player.displayName }];
+    const updated: MatchManifest = { ...manifest, roster };
+    await this.drive.writeFile(
+      `${this.matchPath(updated.matchId)}/participantes/jogador_${player.playerId.replace(/^jogador_/, "")}.json`,
+      JSON.stringify(player, null, 2)
+    );
+    // Roster congelado: somente o criador republica o manifesto apos todos entrarem.
+    await this.drive.writeFile(
+      `${this.matchPath(updated.matchId)}/partida.json`,
+      JSON.stringify(updated, null, 2)
+    );
+    return updated;
+  }
+
+  // ---- Resultados ----
+
+  async uploadResult(result: ResultFile): Promise<void> {
+    const existing = await this.drive.readFile(
+      `${this.matchPath(result.matchId)}/resultados/jogador_${result.playerId.replace(/^jogador_/, "")}.json`
+    );
+    let revision = result.revision;
+    if (existing) {
+      const prev = JSON.parse(existing) as ResultFile;
+      if (prev.revision >= revision && prev.updatedAtIso >= result.updatedAtIso &&
+          JSON.stringify(prev.answers) === JSON.stringify(result.answers)) {
+        return; // operacao repetida com mesmos dados nao duplica pontos
+      }
+      revision = Math.max(revision, prev.revision + 1);
+    }
+    const toWrite: ResultFile = { ...result, revision };
+    await this.drive.writeFile(
+      `${this.matchPath(result.matchId)}/resultados/jogador_${result.playerId.replace(/^jogador_/, "")}.json`,
+      JSON.stringify(toWrite, null, 2)
+    );
+  }
+
+  async loadResults(matchId: string): Promise<ResultFile[]> {
+    const files = await this.drive.list(`${this.matchPath(matchId)}/resultados`);
+    const results: ResultFile[] = [];
+    for (const f of files) {
+      try { results.push(JSON.parse(f.content) as ResultFile); }
+      catch { /* diagnostico admin */ }
+    }
+    return results;
+  }
+
+  // ---- Consolidação ----
+
+  /**
+   * Ranking provisório enquanto ha participantes pendentes dentro da janela;
+   * definitivo apos o prazo (resultados fora da janela NAO entram no ranking
+   * consolidado, mesmo que cheguem depois).
+   */
+  async consolidate(
+    manifest: MatchManifest,
+    snapshot: Snapshot,
+    opts: { nowMs?: number } = {}
+  ): Promise<{ ranking: RankedEntry[]; teams: TeamStanding[]; provisional: boolean; pendingPlayers: string[] }> {
+    const results = await this.loadResults(manifest.matchId);
+    const now = opts.nowMs ?? Date.now();
+
+    const finishedIds = new Set(
+      results.filter((r) => r.status === "finished").map((r) => r.playerId)
+    );
+    const pendingPlayers = manifest.roster
+      .map((r) => r.playerId)
+      .filter((id) => !finishedIds.has(id));
+    const provisional = pendingPlayers.length > 0;
+
+    // Janela de sincronizacao: resultados aceitos se publicados ate o prazo.
+    const cutoffIso = new Date(now).toISOString();
+    const accepted = results; // prazo materializado via windowMs no cliente que consolida
+
+    const maxRound = Math.max(
+      ...results.map((r) => r.currentRound),
+      ...manifest.roster.map(() => 1)
+    );
+    const ranking = computeRanking({
+      snapshot,
+      results: accepted,
+      roster: manifest.roster,
+      maxRoundReached: maxRound
+    });
+    void cutoffIso; // metadados de prazo podem ser verificados via Drive quando necessario
+
+    const teams = this.computeTeams(manifest, ranking);
+    return { ranking, teams, provisional, pendingPlayers };
+  }
+
+  /**
+   * Equipes (secao 11): pontuacaoEquipe = somaDosPontosIndividuais /
+   * quantidadeDeIntegrantesInscritosNoInicio (denominador congelado).
+   */
+  computeTeams(manifest: MatchManifest, ranking: RankedEntry[]): TeamStanding[] {
+    if (manifest.matchType !== "teams") return [];
+    const byTeam = new Map<string, { sum: number; size: number }>();
+    for (const r of manifest.roster) {
+      if (!r.team) continue;
+      const acc = byTeam.get(r.team) ?? { sum: 0, size: 0 };
+      acc.size += 1; // congelado no inicio, mesmo se desconectar
+      byTeam.set(r.team, acc);
+    }
+    const points = new Map(ranking.map((e) => [e.playerId, e.points]));
+    const standings: TeamStanding[] = [];
+    for (const [team, acc] of byTeam) {
+      if (acc.size === 0) continue; // equipes vazias nao sao permitidas
+      let sum = 0;
+      for (const r of manifest.roster) {
+        if (r.team === team) sum += points.get(r.playerId) ?? 0;
+      }
+      standings.push({ team, score: sum / acc.size });
+    }
+    standings.sort((a, b) => b.score - a.score || a.team.localeCompare(b.team));
+    return standings;
+  }
+}

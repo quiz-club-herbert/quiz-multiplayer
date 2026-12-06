@@ -1,0 +1,280 @@
+{
+  "schemaVersion": "1.0.0",
+  "packId": "conhecimentos.gerais",
+  "packVersion": 1,
+  "title": "Conhecimentos Gerais",
+  "category": "Geral",
+  "subcategory": "Misto",
+  "description": "Perguntas variadas de geografia, história e ciência para aquecer a partida.",
+  "language": "pt-BR",
+  "tags": [
+    "geral",
+    "geografia",
+    "historia",
+    "ciencia"
+  ],
+  "questions": [
+    {
+      "id": "gerais_0001",
+      "type": "true_false",
+      "difficulty": 1,
+      "question": "O Rio Amazonas é o rio mais caudaloso do mundo.",
+      "explanation": "Correto: o Amazonas tem o maior volume de água que qualquer rio do planeta.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Britannica: Amazon River",
+          "url": "https://www.britannica.com/place/Amazon-River"
+        },
+        {
+          "title": "Wikipédia: Rio Amazonas",
+          "url": "https://pt.wikipedia.org/wiki/Rio_Amazonas"
+        }
+      ],
+      "correctAnswer": true
+    },
+    {
+      "id": "gerais_0002",
+      "type": "multiple_choice",
+      "difficulty": 1,
+      "question": "Em que ano terminou a Segunda Guerra Mundial?",
+      "explanation": "A guerra terminou em 1945, com a rendição da Alemanha (maio) e do Japão (setembro).",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Segunda Guerra Mundial",
+          "url": "https://pt.wikipedia.org/wiki/Segunda_Guerra_Mundial"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "1943"
+        },
+        {
+          "id": "b",
+          "text": "1944"
+        },
+        {
+          "id": "c",
+          "text": "1945"
+        },
+        {
+          "id": "d",
+          "text": "1946"
+        }
+      ],
+      "correctOptionId": "c"
+    },
+    {
+      "id": "gerais_0003",
+      "type": "multiple_choice",
+      "difficulty": 1,
+      "question": "Qual é o maior planeta do Sistema Solar?",
+      "explanation": "Júpiter, com massa mais que duas vezes a de todos os outros planetas juntos.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Júpiter",
+          "url": "https://pt.wikipedia.org/wiki/J%C3%BApiter_(planeta)"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Saturno"
+        },
+        {
+          "id": "b",
+          "text": "Netuno"
+        },
+        {
+          "id": "c",
+          "text": "Terra"
+        },
+        {
+          "id": "d",
+          "text": "Júpiter"
+        }
+      ],
+      "correctOptionId": "d"
+    },
+    {
+      "id": "gerais_0004",
+      "type": "true_false",
+      "difficulty": 2,
+      "question": "O Saara é o maior deserto quente do mundo.",
+      "explanation": "Correto: o Saara é o maior deserto quente; a Antártida é o maior deserto geral (frio).",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Saara",
+          "url": "https://pt.wikipedia.org/wiki/Saara"
+        }
+      ],
+      "correctAnswer": true
+    },
+    {
+      "id": "gerais_0005",
+      "type": "multiple_choice",
+      "difficulty": 2,
+      "question": "Qual é o maior oceano da Terra?",
+      "explanation": "O Pacífico cobre cerca de um terço da superfície do planeta.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Oceano Pacífico",
+          "url": "https://pt.wikipedia.org/wiki/Oceano_Pac%C3%ADfico"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Atlântico"
+        },
+        {
+          "id": "b",
+          "text": "Índico"
+        },
+        {
+          "id": "c",
+          "text": "Pacífico"
+        },
+        {
+          "id": "d",
+          "text": "Ártico"
+        }
+      ],
+      "correctOptionId": "c"
+    },
+    {
+      "id": "gerais_0006",
+      "type": "multiple_choice",
+      "difficulty": 3,
+      "question": "Qual é o símbolo químico do ouro?",
+      "explanation": "Au, do latim aurum.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Ouro",
+          "url": "https://pt.wikipedia.org/wiki/Ouro"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Ag"
+        },
+        {
+          "id": "b",
+          "text": "Au"
+        },
+        {
+          "id": "c",
+          "text": "Go"
+        },
+        {
+          "id": "d",
+          "text": "Or"
+        }
+      ],
+      "correctOptionId": "b"
+    },
+    {
+      "id": "gerais_0007",
+      "type": "true_false",
+      "difficulty": 3,
+      "question": "A fotossíntese ocorre nos cloroplastos das plantas.",
+      "explanation": "Correto: nos cloroplastos, a clorofila captura a luz solar para sintetizar açúcares.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Fotossíntese",
+          "url": "https://pt.wikipedia.org/wiki/Fotoss%C3%ADntese"
+        }
+      ],
+      "correctAnswer": true
+    },
+    {
+      "id": "gerais_0008",
+      "type": "multiple_choice",
+      "difficulty": 4,
+      "question": "Qual civilização construiu Machu Picchu?",
+      "explanation": "Os incas, no Peru, no século XV.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Machu Picchu",
+          "url": "https://pt.wikipedia.org/wiki/Machu_Picchu"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Astecas"
+        },
+        {
+          "id": "b",
+          "text": "Maias"
+        },
+        {
+          "id": "c",
+          "text": "Incas"
+        },
+        {
+          "id": "d",
+          "text": "Olmecas"
+        }
+      ],
+      "correctOptionId": "c"
+    },
+    {
+      "id": "gerais_0009",
+      "type": "multiple_choice",
+      "difficulty": 5,
+      "question": "Em que ano o Brasil foi descoberto pelos portugueses?",
+      "explanation": "A esquadra de Pedro Álvares Cabral chegou ao litoral brasileiro em 1500.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Brasil",
+          "url": "https://pt.wikipedia.org/wiki/Brasil"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "1498"
+        },
+        {
+          "id": "b",
+          "text": "1530"
+        },
+        {
+          "id": "c",
+          "text": "1494"
+        },
+        {
+          "id": "d",
+          "text": "1500"
+        }
+      ],
+      "correctOptionId": "d"
+    },
+    {
+      "id": "gerais_0010",
+      "type": "true_false",
+      "difficulty": 5,
+      "question": "A capital da Austrália é Sydney.",
+      "explanation": "Falso: a capital é Canberra, escolhida em 1908 como compromisso entre Sydney e Melbourne.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Canberra",
+          "url": "https://pt.wikipedia.org/wiki/Canberra"
+        }
+      ],
+      "correctAnswer": false
+    }
+  ]
+}

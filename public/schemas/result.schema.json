@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Quiz Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "matchId",
+    "playerId",
+    "revision",
+    "currentRound",
+    "status",
+    "answers",
+    "updatedAtIso"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "matchId": {
+      "type": "string"
+    },
+    "playerId": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "currentRound": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "enum": [
+        "joined",
+        "playing",
+        "finished",
+        "abandoned"
+      ]
+    },
+    "updatedAtIso": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "questionInstanceId",
+          "questionId",
+          "status"
+        ],
+        "properties": {
+          "questionInstanceId": {
+            "type": "string"
+          },
+          "questionId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "answered",
+              "timeout",
+              "invalidated"
+            ]
+          },
+          "selectedOptionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "a",
+              "b",
+              "c",
+              "d",
+              null
+            ]
+          },
+          "selectedAnswer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "responseTimeMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "correct": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "answeredAtIso": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "answered"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "selectedOptionId",
+                "selectedAnswer",
+                "responseTimeMs"
+              ],
+              "properties": {
+                "responseTimeMs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "timeout",
+                    "invalidated"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "responseTimeMs"
+                    ],
+                    "properties": {
+                      "responseTimeMs": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "selectedOptionId"
+                    ],
+                    "properties": {
+                      "selectedOptionId": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

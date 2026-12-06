@@ -1,0 +1,115 @@
+import { describe, it, expect } from "vitest";
+import { MemoryStorageDriver } from "../../src/services/storage-driver.js";
+import { SyncManager } from "../../src/services/sync-manager.js";
+import { buildSnapshot, snapshotHash } from "../../src/core/question-engine.js";
+import { createManifest, newMatchId } from "../../src/repositories/matches.js";
+import { validateQuestionPackText } from "../../src/services/file-validator.js";
+import { buildCatalog, packsToMap } from "../../src/repositories/questions.js";
+import { readFileSync } from "node:fs";
+import type { QuestionPack } from "../../src/types/index.js";
+
+const packText = readFileSync("public/packs/mitologia_deuses_gregos.json", "utf-8");
+const pack = JSON.parse(packText) as QuestionPack;
+
+function makeRounds() {
+  return [{
+    roundId: "round_01",
+    theme: { packIds: ["mitologia.deuses_gregos"] as string[] },
+    type: "mixed" as const, mode: "normal" as const,
+    difficulty: "mixed" as const, quantity: 5, timeLimitMs: 15000
+  }];
+}
+
+describe("protocolo descentralizado via StorageDriver", () => {
+  it("publica manifesto+snapshot e recarrega com verificação de hash", async () => {
+    const drive = new MemoryStorageDriver();
+    const sync = new SyncManager(drive);
+    const packsById = new Map([[pack.packId, pack]]);
+    const matchId = newMatchId();
+    const snapshot = buildSnapshot({ matchId, rounds: makeRounds(), packsById });
+    const manifest = createManifest({
+      matchId, matchType: "individual", title: "Teste", createdBy: "jogador_1",
+      roster: [{ playerId: "jogador_1", displayName: "Um" }],
+      rounds: makeRounds(), snapshotHash: snapshotHash(snapshot)
+    });
+    await sync.publishMatch(manifest, snapshot);
+    const loaded = await sync.loadMatch(matchId);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.manifest.matchId).toBe(matchId);
+    expect(loaded!.snapshot.rounds[0].questions.length).toBe(5);
+  });
+
+  it("rejeita snapshot cujo hash não corresponde ao manifesto", async () => {
+    const drive = new MemoryStorageDriver();
+    const sync = new SyncManager(drive);
+    const packsById = new Map([[pack.packId, pack]]);
+    const matchId = newMatchId();
+    const snapshot = buildSnapshot({ matchId, rounds: makeRounds(), packsById });
+    const manifest = createManifest({
+      matchId, matchType: "individual", title: "Teste", createdBy: "jogador_1",
+      roster: [], rounds: makeRounds(), snapshotHash: "deadbeef"
+    });
+    await expect(sync.publishMatch(manifest, snapshot)).rejects.toThrow(/snapshotHash/);
+  });
+
+  it("join congelado: roster cresce uma vez só por jogador", async () => {
+    const drive = new MemoryStorageDriver();
+    const sync = new SyncManager(drive);
+    const packsById = new Map([[pack.packId, pack]]);
+    const matchId = newMatchId();
+    const snapshot = buildSnapshot({ matchId, rounds: makeRounds(), packsById });
+    const manifest = createManifest({
+      matchId, matchType: "individual", title: "T", createdBy: "j1",
+      roster: [{ playerId: "j1", displayName: "A" }],
+      rounds: makeRounds(), snapshotHash: snapshotHash(snapshot)
+    });
+    await sync.publishMatch(manifest, snapshot);
+    const player = {
+      schemaVersion: "1.0.0" as const, playerId: "j2", displayName: "B",
+      avatarId: "x", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    };
+    const after1 = await sync.joinMatch(manifest, player as any);
+    const after2 = await sync.joinMatch(after1, player as any);
+    expect(after2.roster.length).toBe(2);
+  });
+
+  it("upload repetido com mesmos dados não duplica (idempotência por revision)", async () => {
+    const drive = new MemoryStorageDriver();
+    const sync = new SyncManager(drive);
+    const r1 = {
+      schemaVersion: "1.0.0" as const, matchId: "partida_x", playerId: "j1",
+      revision: 1, currentRound: 1, status: "playing" as const,
+      answers: [], updatedAtIso: "2026-01-01T00:00:00.000Z"
+    };
+    await sync.uploadResult(r1);
+    await sync.uploadResult(r1);
+    const results = await sync.loadResults("partida_x");
+    expect(results.length).toBe(1);
+    expect(results[0].revision).toBe(1);
+  });
+
+  it("catálogo isola pacotes inválidos e detecta conflitos de packId", async () => {
+    const drive = new MemoryStorageDriver();
+    await drive.writeFile("perguntas/bom.json", packText);
+    await drive.writeFile("perguntas/ruim.json", "{ quebra }");
+    const clone = JSON.parse(packText);
+    clone.packId = "conflito.idem";
+    await drive.writeFile("perguntas/conf1.json", JSON.stringify(clone));
+    await drive.writeFile("perguntas/conf2.json", JSON.stringify(clone));
+
+    const catalog = await buildCatalog(drive);
+    expect(catalog.invalid.length).toBe(1);
+    // bom.json + conflito: o pacotes em conflito saem do catálogo jogável
+    const ids = catalog.valid.map((c) => c.pack.packId);
+    expect(ids).toContain("mitologia.deuses_gregos");
+    expect(ids).not.toContain("conflito.idem");
+    expect(catalog.conflicts.length).toBe(1);
+  });
+
+  it("validação do CLI e da aplicação usam as mesmas regras", () => {
+    const ok = validateQuestionPackText("x.json", packText);
+    expect(ok.ok).toBe(true);
+    const bad = validateQuestionPackText("x.json", packText.replace('"1.0.0"', '"9.9.9"'));
+    expect(bad.ok).toBe(false);
+  });
+});

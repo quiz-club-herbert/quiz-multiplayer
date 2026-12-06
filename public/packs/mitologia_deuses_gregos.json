@@ -1,0 +1,293 @@
+{
+  "schemaVersion": "1.0.0",
+  "packId": "mitologia.deuses_gregos",
+  "packVersion": 1,
+  "title": "Deuses Gregos",
+  "category": "Mitologia",
+  "subcategory": "Gréco-romana",
+  "description": "Perguntas introdutórias e intermediárias sobre os deuses da mitologia grega.",
+  "language": "pt-BR",
+  "tags": [
+    "mitologia",
+    "greca",
+    "deuses"
+  ],
+  "questions": [
+    {
+      "id": "deuses_gregos_0001",
+      "type": "multiple_choice",
+      "difficulty": 1,
+      "question": "Qual deus grego era considerado o senhor dos mares?",
+      "explanation": "Poseidon era o deus dos mares, tempestades e cavalos.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Poseidon",
+          "url": "https://pt.wikipedia.org/wiki/Poseidon"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Zeus"
+        },
+        {
+          "id": "b",
+          "text": "Poseidon"
+        },
+        {
+          "id": "c",
+          "text": "Hades"
+        },
+        {
+          "id": "d",
+          "text": "Apolo"
+        }
+      ],
+      "correctOptionId": "b"
+    },
+    {
+      "id": "deuses_gregos_0002",
+      "type": "multiple_choice",
+      "difficulty": 1,
+      "question": "Qual era a arma principal de Zeus?",
+      "explanation": "Zeus empunhava o raio, símbolo de seu poder como soberano dos deuses.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Zeus",
+          "url": "https://pt.wikipedia.org/wiki/Zeus"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Um tridente"
+        },
+        {
+          "id": "b",
+          "text": "Um martelo"
+        },
+        {
+          "id": "c",
+          "text": "Um raio"
+        },
+        {
+          "id": "d",
+          "text": "Uma lança"
+        }
+      ],
+      "correctOptionId": "c"
+    },
+    {
+      "id": "deuses_gregos_0003",
+      "type": "multiple_choice",
+      "difficulty": 2,
+      "question": "Qual deus reinava sobre o mundo dos mortos?",
+      "explanation": "Hades era o soberano do Submundo, domínio para onde iam as almas.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Hades",
+          "url": "https://pt.wikipedia.org/wiki/Hades_(mitologia)"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Posêidon"
+        },
+        {
+          "id": "b",
+          "text": "Hermes"
+        },
+        {
+          "id": "c",
+          "text": "Ares"
+        },
+        {
+          "id": "d",
+          "text": "Hades"
+        }
+      ],
+      "correctOptionId": "d"
+    },
+    {
+      "id": "deuses_gregos_0004",
+      "type": "multiple_choice",
+      "difficulty": 3,
+      "question": "Segundo o mito, de quem Atena nasceu adulta e armada?",
+      "explanation": "O mito conta que Zeus, com uma dor de cabeça terrível, teve o crânio aberto e dele saiu Atena, adulta e armada.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Atena",
+          "url": "https://pt.wikipedia.org/wiki/Atena"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Do crânio de Zeus"
+        },
+        {
+          "id": "b",
+          "text": "De Poseidon"
+        },
+        {
+          "id": "c",
+          "text": "De Reia"
+        },
+        {
+          "id": "d",
+          "text": "De Perséfone"
+        }
+      ],
+      "correctOptionId": "a"
+    },
+    {
+      "id": "deuses_gregos_0005",
+      "type": "true_false",
+      "difficulty": 2,
+      "question": "O Minotauro era uma criatura com corpo de touro e cabeça de homem.",
+      "explanation": "Correto: o Minotauro era filho de Pasífae, que foi transformada e deu à luz o híbrido toiro-humano.",
+      "lightningEligible": true,
+      "sources": [
+        {
+          "title": "Wikipédia: Minotauro",
+          "url": "https://pt.wikipedia.org/wiki/Minotauro"
+        }
+      ],
+      "correctAnswer": true
+    },
+    {
+      "id": "deuses_gregos_0006",
+      "type": "true_false",
+      "difficulty": 3,
+      "question": "Perséfone era associada ao ciclo das estações e à primavera.",
+      "explanation": "Correto: seu ciclo de ida e volta ao Submundo explicava, segundo o mito, a chegada do outono e inverno e o retorno da primavera.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Perséfone",
+          "url": "https://pt.wikipedia.org/wiki/Pers%C3%A9fone"
+        }
+      ],
+      "correctAnswer": true
+    },
+    {
+      "id": "deuses_gregos_0007",
+      "type": "multiple_choice",
+      "difficulty": 2,
+      "question": "Qual deus era o mensageiro dos deuses olímpicos?",
+      "explanation": "Hermes, veloz mensageiro dos deuses, protetor de viajantes e comerciantes.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Britannica: Hermes",
+          "url": "https://www.britannica.com/topic/Hermes"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Apolo"
+        },
+        {
+          "id": "b",
+          "text": "Hefesto"
+        },
+        {
+          "id": "c",
+          "text": "Hermes"
+        },
+        {
+          "id": "d",
+          "text": "Dionísio"
+        }
+      ],
+      "correctOptionId": "c"
+    },
+    {
+      "id": "deuses_gregos_0008",
+      "type": "multiple_choice",
+      "difficulty": 4,
+      "question": "Qual estas do Olimpo governava a caça, a lua e a castidade?",
+      "explanation": "Ártemis, deusa da caça e da lua, irmã gêmea de Apolo.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Ártemis",
+          "url": "https://pt.wikipedia.org/wiki/%C3%81rtemis"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Hera"
+        },
+        {
+          "id": "b",
+          "text": "Ártemis"
+        },
+        {
+          "id": "c",
+          "text": "Afrodite"
+        },
+        {
+          "id": "d",
+          "text": "Héstia"
+        }
+      ],
+      "correctOptionId": "b"
+    },
+    {
+      "id": "deuses_gregos_0009",
+      "type": "multiple_choice",
+      "difficulty": 5,
+      "question": "Na Teogonia de Hesíodo, quem é o titã que destronou Cronos?",
+      "explanation": "Zeus, o mais jovem dos titãs gerados por Reia e Cronos, destronou seu pai na Titanomaquia.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Teogonia",
+          "url": "https://pt.wikipedia.org/wiki/Teogonia"
+        }
+      ],
+      "options": [
+        {
+          "id": "a",
+          "text": "Prometeu"
+        },
+        {
+          "id": "b",
+          "text": "Atlas"
+        },
+        {
+          "id": "c",
+          "text": "Oceano"
+        },
+        {
+          "id": "d",
+          "text": "Zeus"
+        }
+      ],
+      "correctOptionId": "d"
+    },
+    {
+      "id": "deuses_gregos_0010",
+      "type": "true_false",
+      "difficulty": 4,
+      "question": "Na Ilíada, a cólera de Aquiles motiva sua saída da guerra.",
+      "explanation": "Correto: a 'cólera' (menis) é o tema inaugural da Ilíada — Aquiles retira-se da batalha após a ofensa de Agamenão.",
+      "lightningEligible": false,
+      "sources": [
+        {
+          "title": "Wikipédia: Ilíada",
+          "url": "https://pt.wikipedia.org/wiki/Il%C3%ADada"
+        }
+      ],
+      "correctAnswer": true
+    }
+  ]
+}

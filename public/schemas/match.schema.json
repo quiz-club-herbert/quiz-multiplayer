@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Quiz Match Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "matchId",
+    "matchType",
+    "title",
+    "createdBy",
+    "createdAtIso",
+    "roster",
+    "rounds",
+    "snapshotHash",
+    "status",
+    "syncWindowMs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "matchId": {
+      "type": "string",
+      "pattern": "^partida_[a-zA-Z0-9-]+$"
+    },
+    "matchType": {
+      "enum": [
+        "individual",
+        "teams"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "createdBy": {
+      "type": "string"
+    },
+    "createdAtIso": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "roster": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "playerId",
+          "displayName"
+        ],
+        "properties": {
+          "playerId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string",
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    "rounds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "roundId",
+          "theme",
+          "type",
+          "mode",
+          "difficulty",
+          "quantity",
+          "timeLimitMs"
+        ],
+        "properties": {
+          "roundId": {
+            "type": "string",
+            "pattern": "^round_[0-9]{2}$"
+          },
+          "theme": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "packIds"
+            ],
+            "properties": {
+              "packIds": {
+                "oneOf": [
+                  {
+                    "const": "all"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  }
+                ]
+              }
+            }
+          },
+          "type": {
+            "enum": [
+              "multiple_choice",
+              "true_false",
+              "mixed"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "normal",
+              "lightning"
+            ]
+          },
+          "difficulty": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              {
+                "enum": [
+                  "mixed",
+                  "progressive"
+                ]
+              }
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "timeLimitMs": {
+            "type": "integer",
+            "minimum": 3000,
+            "maximum": 60000
+          }
+        }
+      }
+    },
+    "snapshotHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$"
+    },
+    "status": {
+      "enum": [
+        "open",
+        "in_progress",
+        "consolidating",
+        "finalized",
+        "cancelled"
+      ]
+    },
+    "syncWindowMs": {
+      "type": "integer",
+      "minimum": 5000,
+      "maximum": 600000
+    }
+  }
+}

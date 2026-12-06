@@ -1,0 +1,250 @@
+import type { App } from "../app.js";
+import { el, toast } from "../components/ui.js";
+import type { MatchManifest, QuestionPack, RoundConfig } from "../types/index.js";
+import { buildSnapshot, snapshotHash } from "../core/question-engine.js";
+import { packsToMap } from "../repositories/questions.js";
+import { createManifest, newMatchId } from "../repositories/matches.js";
+import { gameScreen } from "./game.js";
+
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+/** Tela de partidas abertas + criação + lobby. */
+export async function matchesScreen(root: HTMLElement, app: App) {
+  stopPolling();
+  root.append(el("h1", { class: "logo", style: "font-size:2rem" }, ["PARTIDAS"]));
+  root.append(el("div", { class: "row mt" }, [
+    el("button", { class: "secondary", onclick: () => void app.navigate(async (r, a) => void homeScreenLazy(r, a)) }, ["← Voltar"])
+  ]));
+
+  const catalog = await app.refreshCatalog();
+  if (catalog.invalid.length > 0) {
+    root.append(el("div", { class: "card" }, [
+      el("h2", {}, [`⚠️ ${catalog.invalid.length} arquivo(s) de perguntas inválido(s)`]),
+      ...catalog.invalid.slice(0, 5).map((i) => el("p", { class: "muted" }, [i.file, ": ", i.errors[0] ?? ""])),
+      el("p", { class: "muted" }, ["Veja a tela de Administração para o diagnóstico completo."])
+    ]));
+  }
+  if (catalog.conflicts.length > 0) {
+    root.append(el("div", { class: "card" }, [
+      el("h2", {}, ["🚨 Conflitos de packId"]),
+      ...catalog.conflicts.map((c) => el("p", { class: "error-text" }, [c]))
+    ]));
+  }
+
+  // ---- Criar partida ----
+  root.append(createMatchCard(app, catalog.valid.map((c) => c.pack)));
+
+  // ---- Lista de partidas ----
+  const listCard = el("div", { class: "card" }, [el("h2", {}, ["Partidas abertas"])]);
+  const listWrap = el("div", { class: "mt", style: "display:flex;flex-direction:column;gap:10px" });
+  listCard.append(listWrap);
+  root.append(listCard);
+
+  async function refreshList() {
+    const matches = await app.sync.listOpenMatches();
+    if (matches.length === 0) {
+      listWrap.replaceChildren(el("p", { class: "muted" }, ["Nenhuma partida aberta. Crie a primeira!"]));
+      return;
+    }
+    listWrap.replaceChildren(...matches.map((m) => matchRow(app, m)));
+  }
+
+  function matchRow(app: App, m: MatchManifest): HTMLElement {
+    const inRoster = app.player ? m.roster.some((r) => r.playerId === app.player!.playerId) : false;
+    return el("div", { class: "list-item" }, [
+      el("div", { class: "grow" }, [
+        el("strong", {}, [m.title]),
+        el("div", { class: "muted" }, [
+          `${m.matchType === "teams" ? "Equipes" : "Individual"} · ${m.rounds.length} rodada(s) · ${m.roster.length} jogador(es) · ${m.status}`
+        ])
+      ]),
+      inRoster
+        ? el("button", {
+            onclick: async () => {
+              const loaded = await app.sync.loadMatch(m.matchId);
+              if (!loaded) { toast("Partida indisponível."); return; }
+              await app.navigate((r, a) => void gameScreen(r, a, loaded.manifest, loaded.snapshot));
+            }
+          }, ["▶ Entrar"])
+        : el("button", {
+            class: "secondary",
+            disabled: m.status !== "open",
+            onclick: async () => {
+              if (!app.player) return;
+              try {
+                await app.sync.joinMatch(m, app.player);
+                toast("Você entrou na partida!");
+                await refreshList();
+              } catch (e) { toast(`Erro: ${(e as Error).message}`); }
+            }
+          }, ["Entrar na partida"])
+    ]);
+  }
+
+  await refreshList();
+  pollTimer = setInterval(() => void refreshList(), 10000);
+}
+
+async function homeScreenLazy(root: HTMLElement, app: App) {
+  const { homeScreen } = await import("./home.js");
+  await homeScreen(root, app);
+}
+
+function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
+  const card = el("div", { class: "card" });
+  card.append(el("h2", {}, ["➕ Criar partida"]));
+
+  if (packs.length === 0) {
+    card.append(el("p", { class: "error-text" }, ["Nenhum pacote de perguntas válido disponível."]));
+    return card;
+  }
+
+  const titleInput = el("input", { type: "text", value: "Partida dos amigos", maxlength: "120" });
+  const typeSelect = el("select", {}, [
+    el("option", { value: "individual" }, ["Individual"]),
+    el("option", { value: "teams" }, ["Equipes"])
+  ]);
+  const roundsWrap = el("div", { style: "display:flex;flex-direction:column;gap:14px;margin-top:12px" });
+  const summary = el("p", { class: "muted mt" }, [""]);
+  const rounds: RoundConfig[] = [];
+
+  function packOptions(): HTMLOptionElement[] {
+    return [
+      el("option", { value: "all" }, ["Todos os temas"]),
+      ...packs.map((p) => el("option", { value: p.packId }, [p.title]))
+    ];
+  }
+
+  function makeRoundRow(index: number): HTMLElement {
+    const round: RoundConfig = {
+      roundId: `round_${String(rounds.length + 1).padStart(2, "0")}`,
+      theme: { packIds: "all" },
+      type: "mixed",
+      mode: "normal",
+      difficulty: "mixed",
+      quantity: 10,
+      timeLimitMs: 15000
+    };
+    rounds.push(round);
+
+    const themeSel = el("select", { onchange: () => {
+      round.theme.packIds = themeSel.value === "all" ? "all" : [themeSel.value];
+      updateSummary();
+    } }, packOptions());
+
+    const typeSel = el("select", { onchange: () => { round.type = typeSel.value as any; updateSummary(); } }, [
+      el("option", { value: "mixed" }, ["Misto"]),
+      el("option", { value: "multiple_choice" }, ["Múltipla escolha"]),
+      el("option", { value: "true_false" }, ["Verdadeiro/Falso"])
+    ]);
+    const modeSel = el("select", { onchange: () => {
+      round.mode = modeSel.value as any;
+      round.timeLimitMs = round.mode === "lightning" ? 7000 : 15000;
+      timeInput.value = String(round.timeLimitMs / 1000);
+      updateSummary();
+    } }, [
+      el("option", { value: "normal" }, ["Normal"]),
+      el("option", { value: "lightning" }, ["Relâmpago"])
+    ]);
+    const diffSel = el("select", { onchange: () => {
+      round.difficulty = diffSel.value === "mixed" ? "mixed" : diffSel.value === "progressive" ? "progressive" : Number(diffSel.value);
+      updateSummary();
+    } }, [
+      el("option", { value: "mixed" }, ["Mista"]),
+      el("option", { value: "progressive" }, ["Progressiva"]),
+      ...[1, 2, 3, 4, 5].map((d) => el("option", { value: String(d) }, [`Nível ${d}`]))
+    ]);
+    const qtyInput = el("input", { type: "number", min: "1", max: "200", value: "10", style: "width:90px",
+      oninput: () => { round.quantity = Math.max(1, Math.min(200, Number(qtyInput.value) || 1)); updateSummary(); } });
+    const timeInput = el("input", { type: "number", min: "3", max: "60", value: "15", style: "width:90px",
+      oninput: () => { round.timeLimitMs = Math.max(3, Math.min(60, Number(timeInput.value) || 15)) * 1000; updateSummary(); } });
+
+    const row = el("div", { class: "card", style: "margin-top:0;padding:14px" }, [
+      el("div", { class: "row", style: "justify-content:space-between" }, [
+        el("strong", {}, [`Rodada ${index + 1}`]),
+        el("button", {
+          class: "ghost", disabled: rounds.length <= 1,
+          onclick: () => {
+            const idx = rounds.indexOf(round);
+            if (idx >= 0) rounds.splice(idx, 1);
+            row.remove();
+            updateSummary();
+          }
+        }, ["Remover"])
+      ]),
+      el("div", { class: "row", style: "margin-top:8px" }, [
+        el("div", { class: "grow" }, [el("label", {}, ["Tema"]), themeSel]),
+        el("div", { class: "grow" }, [el("label", {}, ["Tipo"]), typeSel]),
+        el("div", { class: "grow" }, [el("label", {}, ["Modo"]), modeSel])
+      ]),
+      el("div", { class: "row", style: "margin-top:4px" }, [
+        el("div", { class: "grow" }, [el("label", {}, ["Dificuldade"]), diffSel]),
+        el("div", {}, [el("label", {}, ["Qtd."]), qtyInput]),
+        el("div", {}, [el("label", {}, ["Tempo (s)"]), timeInput])
+      ])
+    ]);
+    updateSummary();
+    return row;
+  }
+
+  function updateSummary() {
+    // renumera roundIds
+    rounds.forEach((r, i) => { r.roundId = `round_${String(i + 1).padStart(2, "0")}`; });
+    const totalQ = rounds.reduce((a, r) => a + r.quantity, 0);
+    const estMs = rounds.reduce((a, r) => a + r.timeLimitMs * r.quantity, 0);
+    summary.textContent =
+      `Total: ${rounds.length} rodada(s), ${totalQ} perguntas, ` +
+      `tempo máximo de resposta estimado: ${Math.round(estMs / 1000)} s`;
+    checkAvailability();
+  }
+
+  let availabilityMsg = el("p", { class: "muted" }, [""]);
+  function checkAvailability() {
+    try {
+      const packsById = packsToMap(packs.map((p) => ({ pack: p, sourceFile: "", validation: null as any })));
+      buildSnapshot({ matchId: "preview", rounds, packsById });
+      availabilityMsg.replaceChildren(el("span", { class: "success-text" }, ["✓ Há perguntas suficientes para essa configuração."]));
+    } catch (e) {
+      availabilityMsg.replaceChildren(el("span", { class: "error-text" }, [`✗ ${(e as Error).message}`]));
+    }
+  }
+
+  const addBtn = el("button", { class: "secondary", onclick: () => {
+    roundsWrap.append(makeRoundRow(roundsWrap.children.length));
+  } }, ["+ Adicionar rodada"]);
+
+  const publishBtn = el("button", {
+    onclick: async () => {
+      if (!app.player) { toast("Crie seu perfil primeiro."); return; }
+      try {
+        const matchId = newMatchId();
+        const packsById = packsToMap(packs.map((p) => ({ pack: p, sourceFile: "", validation: null as any })));
+        const snapshot = buildSnapshot({ matchId, rounds: [...rounds], packsById });
+        const manifest = createManifest({
+          matchId,
+          matchType: typeSelect.value as any,
+          title: titleInput.value.trim() || "Partida",
+          createdBy: app.player.playerId,
+          roster: [{ playerId: app.player.playerId, displayName: app.player.displayName }],
+          rounds: [...rounds],
+          snapshotHash: snapshotHash(snapshot)
+        });
+        await app.sync.publishMatch(manifest, snapshot);
+        toast("Partida publicada!");
+        await app.navigate(async (r, a) => { await matchesScreen(r, a); });
+      } catch (e) {
+        toast(`Erro ao publicar: ${(e as Error).message}`);
+      }
+    }
+  }, ["Publicar partida"]);
+
+  roundsWrap.append(makeRoundRow(0));
+  card.append(
+    el("label", {}, ["Nome da partida"]), titleInput,
+    el("label", {}, ["Tipo"]), typeSelect,
+    roundsWrap, addBtn, summary, availabilityMsg,
+    el("div", { class: "row mt" }, [publishBtn])
+  );
+  return card;
+}

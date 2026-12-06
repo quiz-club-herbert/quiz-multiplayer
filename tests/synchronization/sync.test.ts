@@ -31,7 +31,7 @@ describe("protocolo descentralizado via StorageDriver", () => {
       createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
     });
     const inProgress = { ...open, matchId: "partida_rodando", status: "in_progress" as const };
-    const closed = { ...open, matchId: "partida_fechada", status: "finished" as const };
+    const closed = { ...open, matchId: "partida_fechada", status: "finalized" as const };
     let publish!: (raw: string[]) => void;
     let reportError!: (error: Error) => void;
     const unsubscribe = vi.fn();
@@ -51,17 +51,17 @@ describe("protocolo descentralizado via StorageDriver", () => {
     publish([
       JSON.stringify(open),
       "not json",
-      JSON.stringify({ matchId: "manifest_incompleto", status: "open", title: "Sem estrutura" }),
+      JSON.stringify({ matchId: "partida_manifest-incompleto", status: "open", title: "Sem estrutura" }),
       JSON.stringify({
-        matchId: "partida_sem_contrato", title: "Campos de lobby apenas", status: "open",
+        matchId: "partida_sem-contrato", title: "Campos de lobby apenas", status: "open",
         matchType: "individual", roster: makeRoster(), rounds: makeRounds()
       }),
       JSON.stringify({
         ...open,
-        matchId: "partida_rodada_invalida",
+        matchId: "partida_rodada-invalida",
         rounds: [{ roundId: "round_01", theme: { packIds: ["pack"] }, type: "mixed", mode: "normal", difficulty: "mixed", quantity: 5 }]
       }),
-      JSON.stringify({ ...open, matchId: "manifest_roster_invalido", roster: [{ playerId: 7, displayName: "Inválido" }] }),
+      JSON.stringify({ ...open, matchId: "partida_roster-invalido", roster: [{ playerId: 7, displayName: "Inválido" }] }),
       JSON.stringify(inProgress),
       JSON.stringify(closed),
       JSON.stringify(open)
@@ -91,6 +91,31 @@ describe("protocolo descentralizado via StorageDriver", () => {
 
     await expect(new SyncManager(driver).listOpenMatches()).resolves.toEqual([manifest]);
     expect(manifest.rounds).toHaveLength(100);
+  });
+
+  it("rejects invalid date-time values and extra contract properties", async () => {
+    const manifest = createManifest({
+      matchId: "partida_schema-valido", matchType: "individual", title: "Schema válido",
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
+    });
+    const invalidRound = { ...manifest.rounds[0], unexpected: true };
+    const invalidThemeRound = {
+      ...manifest.rounds[0],
+      theme: { ...manifest.rounds[0].theme, unexpected: true }
+    };
+    const invalidRosterMember = { ...manifest.roster[0], unexpected: true };
+    const invalidManifests = [
+      { ...manifest, matchId: "partida_data-curta", createdAtIso: "2026" },
+      { ...manifest, matchId: "partida_extra-raiz", unexpected: true },
+      { ...manifest, matchId: "partida_extra-rodada", rounds: [invalidRound] },
+      { ...manifest, matchId: "partida_extra-tema", rounds: [invalidThemeRound] },
+      { ...manifest, matchId: "partida_extra-roster", roster: [invalidRosterMember] }
+    ];
+    const driver = Object.assign(new MemoryStorageDriver(), {
+      listOpenMatchManifests: vi.fn(async () => [manifest, ...invalidManifests].map((value) => JSON.stringify(value)))
+    });
+
+    await expect(new SyncManager(driver).listOpenMatches()).resolves.toEqual([manifest]);
   });
 
   it("returns null when the storage driver does not support realtime subscriptions", () => {

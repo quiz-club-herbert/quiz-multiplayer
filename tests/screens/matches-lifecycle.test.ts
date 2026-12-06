@@ -210,6 +210,29 @@ describe("matches screen lifecycle", () => {
     cleanups[0]();
   });
 
+  it("shows a terminal quota read error after a transient listener warning", async () => {
+    let reportError!: (error: Error) => void;
+    const unsubscribe = vi.fn();
+    const interval = vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>);
+    vi.stubGlobal("setInterval", interval);
+    const quotaMessage = "A cota gratuita do Firebase Spark foi atingida.";
+    const { app, cleanups, sync } = makeApp(async () => emptyCatalog(), async () => {
+      throw Object.assign(new Error(quotaMessage), { code: "resource-exhausted" });
+    }, (_listener, onError) => { reportError = onError!; return unsubscribe; });
+    const root = document.createElement("div");
+    await matchesScreen(root, app);
+
+    reportError(Object.assign(new Error("Rede instável"), { code: "unavailable" }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sync.listOpenMatches).toHaveBeenCalledOnce();
+    expect(document.querySelector(".toast")?.textContent).toContain(quotaMessage);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(interval).not.toHaveBeenCalled();
+    cleanups[0]();
+  });
+
   it("throttles repeated read-error toasts while polling", async () => {
     let reportError!: (error: Error) => void;
     let intervalCallback!: () => void;

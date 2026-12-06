@@ -20,6 +20,24 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function hasOnlyKeys(value: Record<string, unknown>, allowedKeys: readonly string[]): boolean {
+  return Object.keys(value).every((key) => allowedKeys.includes(key));
+}
+
+function isDateTimeString(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const parts = value.match(/^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/);
+  if (!parts || !Number.isFinite(Date.parse(value))) return false;
+
+  const [year, month, day, hour, minute, second] = parts.slice(1, 7).map(Number);
+  const calendarDate = new Date(0);
+  calendarDate.setUTCFullYear(year, month - 1, day);
+  calendarDate.setUTCHours(hour, minute, second, 0);
+  return calendarDate.getUTCFullYear() === year &&
+    calendarDate.getUTCMonth() === month - 1 &&
+    calendarDate.getUTCDate() === day;
+}
+
 /**
  * Protocolo descentralizado (secao 12): manifesto imutavel, registros
  * individuais cumulativos com revision, fila de sincronizacao, prazo de
@@ -34,11 +52,14 @@ export class SyncManager {
   private isRoundConfig(value: unknown): boolean {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const round = value as Record<string, unknown>;
+    if (!hasOnlyKeys(round, ["roundId", "theme", "type", "mode", "difficulty", "quantity", "timeLimitMs"])) return false;
     if (typeof round.roundId !== "string" || !/^round_\d{2,}$/.test(round.roundId)) return false;
 
     const theme = round.theme;
     if (!theme || typeof theme !== "object" || Array.isArray(theme)) return false;
-    const packIds = (theme as Record<string, unknown>).packIds;
+    const themeObject = theme as Record<string, unknown>;
+    if (!hasOnlyKeys(themeObject, ["packIds"])) return false;
+    const packIds = themeObject.packIds;
     const validPackIds = packIds === "all" ||
       (Array.isArray(packIds) && packIds.length > 0 && packIds.every(isNonEmptyString));
     const validDifficulty = (typeof round.difficulty === "number" &&
@@ -58,11 +79,15 @@ export class SyncManager {
   private isOpenMatchManifest(value: unknown): value is MatchManifest {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const manifest = value as Record<string, unknown>;
-    if (manifest.schemaVersion !== "1.0.0" ||
+    if (!hasOnlyKeys(manifest, [
+      "schemaVersion", "matchId", "matchType", "title", "createdBy", "createdAtIso",
+      "roster", "rounds", "snapshotHash", "status", "syncWindowMs"
+    ]) ||
+        manifest.schemaVersion !== "1.0.0" ||
         typeof manifest.matchId !== "string" || !/^partida_[a-zA-Z0-9-]+$/.test(manifest.matchId) ||
         typeof manifest.title !== "string" || !manifest.title.trim() || manifest.title.length > 120 ||
         !isNonEmptyString(manifest.createdBy) ||
-        typeof manifest.createdAtIso !== "string" || !Number.isFinite(Date.parse(manifest.createdAtIso)) ||
+        !isDateTimeString(manifest.createdAtIso) ||
         (manifest.status !== "open" && manifest.status !== "in_progress") ||
         (manifest.matchType !== "individual" && manifest.matchType !== "teams") ||
         !Array.isArray(manifest.roster) || manifest.roster.length === 0 ||
@@ -75,7 +100,8 @@ export class SyncManager {
     return manifest.roster.every((member: unknown) => {
       if (!member || typeof member !== "object" || Array.isArray(member)) return false;
       const rosterMember = member as Record<string, unknown>;
-      return isNonEmptyString(rosterMember.playerId) &&
+      return hasOnlyKeys(rosterMember, ["playerId", "displayName", "avatarId", "team"]) &&
+        isNonEmptyString(rosterMember.playerId) &&
         isNonEmptyString(rosterMember.displayName) &&
         (rosterMember.avatarId === undefined ||
           (isNonEmptyString(rosterMember.avatarId) && rosterMember.avatarId.length <= 40)) &&

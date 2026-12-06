@@ -57,9 +57,9 @@ export async function matchesScreen(root: HTMLElement, app: App) {
     }
   }
 
-  function reportSyncError(message: string) {
+  function reportSyncError(message: string, terminal = false) {
     const now = Date.now();
-    if (now - lastSyncErrorToastAt < SYNC_ERROR_TOAST_COOLDOWN_MS) return;
+    if (!terminal && now - lastSyncErrorToastAt < SYNC_ERROR_TOAST_COOLDOWN_MS) return;
     lastSyncErrorToastAt = now;
     toast(message);
   }
@@ -135,8 +135,9 @@ export async function matchesScreen(root: HTMLElement, app: App) {
     } catch (error) {
       if (!active) return;
       const failure = asError(error);
-      reportSyncError(`Não foi possível carregar partidas: ${failure.message}`);
-      if (isNonRetryableSyncError(failure)) {
+      const terminal = isNonRetryableSyncError(failure);
+      reportSyncError(`Não foi possível carregar partidas: ${failure.message}`, terminal);
+      if (terminal) {
         retryAllowed = false;
         listenerFailed = true;
         stopPolling();
@@ -167,8 +168,9 @@ export async function matchesScreen(root: HTMLElement, app: App) {
     listenerFailed = true;
     hasRealtimeUpdates = false;
     stopSubscription();
-    reportSyncError(`A sincronização ao vivo falhou: ${failure.message}`);
-    if (isNonRetryableSyncError(failure)) {
+    const terminal = isNonRetryableSyncError(failure);
+    reportSyncError(`A sincronização ao vivo falhou: ${failure.message}`, terminal);
+    if (terminal) {
       retryAllowed = false;
       stopPolling();
       return;

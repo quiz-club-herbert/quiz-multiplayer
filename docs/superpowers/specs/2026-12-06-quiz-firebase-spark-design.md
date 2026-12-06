@@ -39,9 +39,12 @@ a configuração para e o app continua no modo local.
 - Publicar regras Firestore que exijam usuário autenticado para leitura e escrita
   e que não permitam exclusão pelo cliente. As partidas e os pacotes são dados
   compartilhados do jogo, não armazenamento privado.
-- Alterar o polling da lista de partidas para 30 segundos, reduzindo leituras
-  repetidas dentro da cota Spark. Erros de quota devem explicar que a
-  sincronização está pausada sem cobrança e pode voltar quando a cota renovar.
+- Manter um índice pequeno de partidas abertas e usar `onSnapshot` nesse índice
+  para atualizar a lista em tempo real. O índice contém somente o manifesto e
+  o estado aberto/fechado; não consulta snapshots, participantes ou resultados
+  em cada atualização. Isso evita leituras repetidas e mantém as consultas
+  dentro da cota Spark para o grupo esperado. Erros de quota devem explicar que
+  a sincronização está pausada sem cobrança e pode voltar quando a cota renovar.
 
 ## Configuração gratuita
 
@@ -95,7 +98,8 @@ qualquer feature que exija conta de billing.
 ## Validação
 
 - Testes unitários do driver: caminhos, consultas por ancestral, leitura,
-  gravação, sobrescrita, limite de tamanho e erros de quota.
+  gravação, sobrescrita, atualização do índice de partidas, listener em tempo
+  real, limite de tamanho e erros de quota.
 - Testes das regras: leitura/escrita exige autenticação; documento acima do
   limite e exclusão pelo cliente são rejeitados.
 - Rodar build, testes, validação dos pacotes e smoke test do workflow.

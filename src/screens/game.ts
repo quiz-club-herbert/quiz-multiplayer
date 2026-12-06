@@ -1,8 +1,14 @@
 import type { App } from "../app.js";
-import { el, countdownOverlay, toast } from "../components/ui.js";
+import {
+  avatarImage, connectionIndicator, countdownOverlay, countdownUntil, el, toast
+} from "../components/ui.js";
 import { GameEngine } from "../core/game-engine.js";
 import { TimerEngine } from "../core/timer-engine.js";
-import type { MatchManifest, ResultFile, Snapshot } from "../types/index.js";
+import { computeRanking } from "../core/ranking-engine.js";
+import type {
+  MatchActivityState, MatchChatMessage, MatchManifest, MatchParticipant, QuickReaction,
+  ResultFile, Snapshot
+} from "../types/index.js";
 import { loadLocalResult, saveLocalResult } from "../repositories/results.js";
 
 /**
@@ -21,12 +27,53 @@ export async function gameScreen(
   const localResult = await loadLocalResult(app.cache, manifest.matchId, player.playerId);
   if (localResult) engine.restoreFromResult(localResult);
 
-  // Retomada: pula questões já resolvidas e posiciona na pendente.
-  const startRound = engine.currentRoundIndex;
-  const startQuestion = engine.currentQuestionIndex;
-
   const gameShell = el("section", { class: "game-shell" });
   const header = el("div", { class: "game-topline" });
+  const liveRanking = el("div", { class: "live-ranking-list", "aria-live": "polite" });
+  const activity: MatchActivityState = { votes: [], messages: [], reactions: [] };
+  const playerLookup = new Map<string, MatchParticipant>(manifest.roster.map((member) => [member.playerId, member]));
+  const scoreboard = el("section", { class: "card live-scoreboard" }, [
+    el("div", { class: "section-heading" }, [
+      el("div", {}, [el("p", { class: "eyebrow" }, ["AO VIVO"]), el("h2", {}, ["Placar"])]),
+      el("span", { class: "badge" }, ["Atualiza sozinho"])
+    ]),
+    liveRanking
+  ]);
+  const reactionFeed = el("div", { class: "game-reaction-feed", "aria-live": "polite" });
+  const chatList = el("div", { class: "match-chat-list", "aria-live": "polite", "aria-relevant": "additions text" });
+  const chatInput = el("input", {
+    id: "match-chat-input", maxlength: "240", autocomplete: "off",
+    placeholder: "Escreve uma mensagem…", "aria-label": "Mensagem para a partida"
+  });
+  const activityCard = el("section", { class: "card game-activity-card" }, [
+    el("div", { class: "section-heading" }, [
+      el("div", {}, [el("p", { class: "eyebrow" }, ["SOCIAL"]), el("h2", {}, ["Reações"])]),
+      el("span", { class: "badge" }, ["Rápidas"])
+    ]),
+    el("div", { class: "quick-reactions" }, ["👏", "😮", "😂", "🔥", "❤️"].map((emoji) => el("button", {
+      class: "quick-reaction", type: "button", "data-reaction": emoji,
+      "aria-label": `Enviar reação ${emoji}`,
+      onclick: () => void sendReaction(emoji as QuickReaction)
+    }, [emoji]))),
+    reactionFeed,
+    el("details", { class: "game-chat" }, [
+      el("summary", {}, ["Conversa da partida"]),
+      el("form", { id: "match-chat-form", class: "match-chat-form" }, [
+        chatInput,
+        el("button", { class: "secondary-button", type: "submit" }, ["Enviar"])
+      ]),
+      chatList,
+      el("p", { class: "muted chat-footnote" }, ["Até 10 mensagens por pessoa nesta partida."])
+    ])
+  ]);
+  const connection = connectionIndicator(() => { void retryPendingSync(); });
+  const sideColumn = el("aside", { class: "game-sidebar" }, [
+    scoreboard,
+    activityCard,
+    el("div", { class: "game-connection-row" }, [connection.element])
+  ]);
+  const mainColumn = el("div", { class: "game-main-column" });
+  const gameContent = el("div", { class: "game-content" }, [mainColumn, sideColumn]);
   const timerText = el("span", { class: "timer-text" }, ["--"]);
   const timerFill = el("div", { class: "timer-fill" });
   const timerBar = el("div", { class: "timer-wrap grow" }, [
@@ -45,9 +92,117 @@ export async function gameScreen(
   const timer = new TimerEngine(systemClockAdapter(), 15000);
   let revision = localResult ? localResult.revision : 0;
   let uploading = false;
+  let pendingUpload: ResultFile | null = null;
+  let latestResults: ResultFile[] = [];
+  let retrying = false;
+  let previousPositions = new Map<string, number>();
+  let unsubscribeResults: (() => void) | null = null;
+  let unsubscribeActivity: (() => void) | null = null;
+  let fallbackPoll: ReturnType<typeof setInterval> | null = null;
+  let reactionExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelStartCountdown: (() => void) | null = null;
+  let active = true;
+
+  const chatForm = activityCard.querySelector<HTMLFormElement>("#match-chat-form")!;
+  chatForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void sendChat();
+  });
 
   function systemClockAdapter() {
     return { now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()) };
+  }
+
+  function renderScoreboard(results: ResultFile[]) {
+    const maxRoundReached = Math.max(1, ...results.map((result) => result.currentRound));
+    const ranking = computeRanking({
+      snapshot,
+      results,
+      roster: manifest.roster,
+      maxRoundReached
+    });
+    const currentPositions = new Map(ranking.map((entry) => [entry.playerId, entry.position]));
+    liveRanking.replaceChildren(...ranking.map((entry) => {
+      const member = playerLookup.get(entry.playerId);
+      const previous = previousPositions.get(entry.playerId);
+      const movement = previous == null ? 0 : previous - entry.position;
+      const movementLabel = movement > 0 ? `Subiu ${movement} posição` : movement < 0 ? `Desceu ${Math.abs(movement)} posição` : "Sem mudança de posição";
+      return el("article", {
+        class: `live-ranking-row${movement > 0 ? " rank-up" : movement < 0 ? " rank-down" : ""}`,
+        "data-player-id": entry.playerId,
+        "aria-label": `Posição ${entry.position}: ${member?.displayName ?? entry.playerId}, ${entry.points} pontos. ${movementLabel}.`
+      }, [
+        el("span", { class: `live-rank-position${entry.position <= 3 ? ` pos-${entry.position}` : ""}` }, [String(entry.position)]),
+        avatarImage(member?.avatarId, "live-rank-avatar"),
+        el("span", { class: "live-rank-name" }, [member?.displayName ?? entry.playerId]),
+        el("strong", { class: "live-rank-points" }, [String(entry.points)]),
+        movement > 0 ? el("span", { class: "rank-change rank-change-up", "aria-hidden": "true" }, ["↑"]) :
+          movement < 0 ? el("span", { class: "rank-change rank-change-down", "aria-hidden": "true" }, ["↓"]) : null
+      ]);
+    }));
+    previousPositions = currentPositions;
+  }
+
+  function renderMatchActivity(next: MatchActivityState) {
+    activity.votes = next.votes;
+    activity.messages = next.messages;
+    activity.reactions = next.reactions;
+    chatList.replaceChildren(...next.messages.slice(-40).map((message) => el("article", {
+      class: `chat-message${message.playerId === player.playerId ? " is-mine" : ""}`,
+      "data-message-id": message.id
+    }, [
+      el("strong", {}, [message.displayName]),
+      el("p", {}, [message.text]),
+      el("time", { datetime: message.createdAtIso }, [new Date(message.createdAtIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })])
+    ])));
+    renderReactions();
+    chatList.scrollTop = chatList.scrollHeight;
+  }
+
+  function renderReactions() {
+    if (reactionExpiryTimer !== null) clearTimeout(reactionExpiryTimer);
+    reactionExpiryTimer = null;
+    const now = Date.now();
+    const recent = activity.reactions.filter((reaction) => now - Date.parse(reaction.createdAtIso) < 5000).slice(-5);
+    reactionFeed.replaceChildren(...recent.map((reaction) => el("span", {
+      class: "reaction-chip", "data-player-id": reaction.playerId
+    }, [`${reaction.emoji} ${reaction.displayName}`])));
+    if (recent.length > 0) {
+      const nextExpiry = Math.min(...recent.map((reaction) => Date.parse(reaction.createdAtIso) + 5000));
+      reactionExpiryTimer = setTimeout(() => {
+        reactionExpiryTimer = null;
+        if (active) renderReactions();
+      }, Math.max(0, nextExpiry - now + 5));
+    }
+  }
+
+  async function refreshLiveData() {
+    const [results, nextActivity] = await Promise.all([
+      app.sync.loadResults(manifest.matchId),
+      app.sync.loadMatchActivity(manifest.matchId)
+    ]);
+    if (!active) return;
+    renderScoreboard(results);
+    renderMatchActivity(nextActivity);
+    connection.markConnected();
+  }
+
+  async function retryPendingSync() {
+    if (!navigator.onLine || retrying || !active) return;
+    retrying = true;
+    connection.markReconnecting();
+    try {
+      if (pendingUpload) {
+        await app.sync.uploadResult(pendingUpload);
+        pendingUpload = null;
+      }
+      await refreshLiveData();
+      connection.markConnected();
+    } catch {
+      connection.markError();
+    } finally {
+      retrying = false;
+    }
   }
 
   function updateHeader() {
@@ -58,7 +213,7 @@ export async function gameScreen(
       el("div", {}, [
         el("span", { class: "badge" }, [`Rodada ${roundNo}/${engine.totalRounds}`]),
         round ? el("span", { class: "badge gold", style: "margin-left:8px" },
-          [round.mode === "lightning" ? "⚡ Relâmpago" : "Normal"]) : null,
+          [manifest.tiebreakerRoundId === round.roundId ? "⚡ Desempate" : round.mode === "lightning" ? "⚡ Relâmpago" : "Normal"]) : null,
         el("div", { class: "muted mt" }, [
           `Pergunta ${qNo} de ${round?.questions.length ?? 0}`])
       ]),
@@ -71,11 +226,50 @@ export async function gameScreen(
     const result = engine.buildResult(player!.playerId, revision);
     if (status) result.status = status;
     await saveLocalResult(app.cache, result);
+    latestResults = [...latestResults.filter((item) => item.playerId !== result.playerId), result];
+    renderScoreboard(latestResults);
     // Fila: sobe quando possível; nunca bloqueia o cronômetro.
     uploading = true;
-    try { await app.sync.uploadResult(result); }
-    catch { toast("Sem conexão: resultado ficou na fila local e sobe na reconexão."); }
+    pendingUpload = result;
+    try {
+      await app.sync.uploadResult(result);
+      pendingUpload = null;
+      connection.markConnected();
+    }
+    catch {
+      connection.markError();
+      toast("Sem conexão: o resultado ficou guardado e será sincronizado ao regressar.");
+    }
     finally { uploading = false; }
+  }
+
+  async function sendReaction(emoji: QuickReaction) {
+    if (!navigator.onLine) { toast("Sem conexão. As reações voltam quando a ligação regressar."); return; }
+    const reaction = { playerId: player.playerId, displayName: player.displayName, emoji, createdAtIso: new Date().toISOString() };
+    activity.reactions = [...activity.reactions.filter((item) => item.playerId !== player.playerId), reaction];
+    renderMatchActivity(activity);
+    try {
+      await app.sync.sendReaction(manifest.matchId, player, emoji);
+      connection.markConnected();
+    } catch (error) {
+      connection.markError();
+      toast(`Não foi possível enviar a reação: ${(error as Error).message}`);
+    }
+  }
+
+  async function sendChat() {
+    if (!navigator.onLine) { toast("Sem conexão. Tenta enviar a mensagem quando regressar."); return; }
+    const text = chatInput.value;
+    try {
+      const message: MatchChatMessage = await app.sync.sendChat(manifest.matchId, player, text);
+      activity.messages = [...activity.messages, message].slice(-40);
+      renderMatchActivity(activity);
+      chatInput.value = "";
+      connection.markConnected();
+    } catch (error) {
+      connection.markError();
+      toast((error as Error).message);
+    }
   }
 
   function renderQuestion() {
@@ -187,7 +381,7 @@ export async function gameScreen(
     feedbackBanner.className = `feedback-banner ${correct ? "good" : "bad"}`;
     feedbackBanner.replaceChildren(
       correct ? "Acertaste! O ponto depende também da tua velocidade."
-              : "Quase! A resposta certa está marcada acima."
+              : `Quase! A resposta certa era: ${correctAnswerText()}.`
     );
     const sq = engine.currentQuestion!;
     explanation.replaceChildren(sq.question.explanation);
@@ -207,7 +401,7 @@ export async function gameScreen(
     lockOptions();
     highlightCorrect(null, false);
     feedbackBanner.className = "feedback-banner bad";
-    feedbackBanner.replaceChildren("⏰ Tempo esgotado");
+    feedbackBanner.replaceChildren(`⏰ Tempo esgotado. A resposta certa era: ${correctAnswerText()}.`);
     const sq = engine.currentQuestion!;
     explanation.replaceChildren(sq.question.explanation);
     nextBtn.style.display = "";
@@ -230,6 +424,13 @@ export async function gameScreen(
       if (v === correctValue) b.classList.add("correct");
       else if (v === selectedValue && !wasSelectedCorrect) b.classList.add("wrong");
     });
+  }
+
+  function correctAnswerText(): string {
+    const question = engine.currentQuestion?.question;
+    if (!question) return "";
+    if (question.type === "true_false") return question.correctAnswer ? "Verdadeiro" : "Falso";
+    return question.options?.find((option) => option.id === question.correctOptionId)?.text ?? "";
   }
 
   function advance() {
@@ -301,31 +502,63 @@ export async function gameScreen(
 
   // Limpeza ao sair da tela
   const cleanup = () => {
+    active = false;
     window.removeEventListener("keydown", keyListener);
     document.removeEventListener("visibilitychange", visibilityHandler);
     timer.stop();
     cancelAnimationFrame(rafId);
+    if (fallbackPoll !== null) clearInterval(fallbackPoll);
+    if (reactionExpiryTimer !== null) clearTimeout(reactionExpiryTimer);
+    cancelStartCountdown?.();
+    unsubscribeResults?.();
+    unsubscribeActivity?.();
+    connection.destroy();
   };
-  const origNavigate = app.navigate.bind(app);
-  // Envolve navigate uma única vez para limpar listeners ao sair da tela.
-  app.navigate = async (render) => { cleanup(); app.navigate = origNavigate; await origNavigate(render); };
+  app.registerScreenCleanup(cleanup);
 
-  gameShell.append(header, questionCard, optionsGrid, feedbackBanner, explanation,
+  mainColumn.append(questionCard, optionsGrid, feedbackBanner, explanation,
     el("div", { class: "next-question-wrap" }, [nextBtn]));
+  gameShell.append(header, gameContent);
   root.append(gameShell);
 
-  // Contagem regressiva cinematográfica antes da primeira questão
-  countdownOverlay(() => {
-    if (engine.phase === "idle" || engine.phase === "countdown") {
-      engine.startCountdown();
-      if (startRound >= 0 && (startQuestion > 0 || startRound > 0)) {
-        // retomada: posiciona e renderiza direto
-        updateHeader();
-        renderQuestion();
-      } else {
-        engine.beginQuestion();
-        renderQuestion();
-      }
-    }
-  }, 3);
+  function startQuestionFlow() {
+    if (engine.phase !== "idle" && engine.phase !== "countdown") return;
+    engine.startCountdown();
+    engine.beginQuestion();
+    updateHeader();
+    renderQuestion();
+  }
+
+  function acceptResults(results: ResultFile[]) {
+    latestResults = results;
+    renderScoreboard(results);
+    connection.markConnected();
+  }
+
+  function acceptActivity(next: MatchActivityState) {
+    renderMatchActivity(next);
+    connection.markConnected();
+  }
+
+  function handleLiveSyncError() {
+    connection.markError();
+    void retryPendingSync();
+  }
+
+  renderScoreboard([]);
+  void refreshLiveData().catch(() => connection.markError());
+  unsubscribeResults = app.sync.subscribeResults(manifest.matchId, acceptResults, handleLiveSyncError);
+  unsubscribeActivity = app.sync.subscribeMatchActivity(manifest.matchId, acceptActivity, handleLiveSyncError);
+  if (!unsubscribeResults || !unsubscribeActivity) {
+    fallbackPoll = setInterval(() => {
+      if (active && navigator.onLine && !document.hidden) void refreshLiveData().catch(() => connection.markError());
+    }, 5000);
+  }
+
+  // New lobbies carry one shared start time; older matches use a local countdown.
+  if (manifest.startsAtIso) {
+    cancelStartCountdown = countdownUntil(manifest.startsAtIso, startQuestionFlow, () => app.sfx.countdownBeep());
+  } else {
+    cancelStartCountdown = countdownOverlay(startQuestionFlow, 3, () => app.sfx.countdownBeep());
+  }
 }

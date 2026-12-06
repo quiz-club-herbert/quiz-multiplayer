@@ -38,12 +38,23 @@ export interface StorageDriver {
     listener: (manifests: string[]) => void,
     onError?: (error: Error) => void
   ): (() => void) | null;
+  /** Assina arquivos de uma pasta e de todas as suas subpastas. */
+  subscribeDescendants?(
+    folderPath: string,
+    listener: (files: StoredFile[]) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null;
 }
 
 /** Implementação em memória — usada nos testes e como fallback seguro. */
 export class MemoryStorageDriver implements StorageDriver {
   readonly kind = "memory" as const;
   private files = new Map<string, StoredFile>();
+  private descendantsListeners = new Set<{
+    folderPath: string;
+    listener: (files: StoredFile[]) => void;
+    onError?: (error: Error) => void;
+  }>();
 
   async list(folderPath: string): Promise<StoredFile[]> {
     return [...this.files.values()].filter((file) => file.parentPath === folderPath);
@@ -72,8 +83,39 @@ export class MemoryStorageDriver implements StorageDriver {
       ancestors: getAncestorPaths(path)
     };
     this.files.set(path, file);
+    await this.notifyDescendants(path);
     return file;
   }
 
-  async deleteFile(path: string): Promise<void> { this.files.delete(path); }
+  async deleteFile(path: string): Promise<void> {
+    this.files.delete(path);
+    await this.notifyDescendants(path);
+  }
+
+  subscribeDescendants(
+    folderPath: string,
+    listener: (files: StoredFile[]) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const subscription = { folderPath, listener, onError };
+    this.descendantsListeners.add(subscription);
+    void this.listDescendants(folderPath).then(listener).catch((error: unknown) =>
+      onError?.(error instanceof Error ? error : new Error(String(error)))
+    );
+    return () => this.descendantsListeners.delete(subscription);
+  }
+
+  private async notifyDescendants(changedPath: string): Promise<void> {
+    const changed = this.files.get(changedPath);
+    for (const subscription of this.descendantsListeners) {
+      const matches = changed
+        ? changed.ancestors.includes(subscription.folderPath)
+        : changedPath.startsWith(`${subscription.folderPath}/`);
+      if (!matches) continue;
+      try { subscription.listener(await this.listDescendants(subscription.folderPath)); }
+      catch (error) {
+        subscription.onError?.(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+  }
 }

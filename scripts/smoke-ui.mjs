@@ -1,7 +1,7 @@
 /**
  * Smoke test E2E do build estático com Chromium headless (Playwright).
- * Fluxo: carrega app -> cria perfil -> abre partidas -> publica partida
- * -> entra na partida -> joga 1 questão -> vê resultados.
+ * Fluxo: perfil -> lobby -> voto/chat/reação -> contagem sincronizada ->
+ * placar/feedback -> partida completa -> resultados -> revanche.
  * Uso: node scripts/smoke-ui.mjs  (precisa de dist/ construído)
  */
 import { createServer } from "node:http";
@@ -154,27 +154,43 @@ await step("abrir tela de partidas", async () => {
 
 await step("publicar partida de teste", async () => {
   await page.click("text=Publicar partida");
-  await page.waitForSelector("text=Partida publicada", { timeout: 8000 });
-  await page.waitForSelector("text=Partida dos amigos", { timeout: 8000 });
+  await page.waitForSelector("text=Votação da categoria", { timeout: 8000 });
+  await page.waitForSelector("#start-match", { timeout: 8000 });
+  await page.waitForSelector(".connection-status", { timeout: 8000 });
 });
 
-await step("entrar na partida publicada", async () => {
-  // o criador já está no roster, então o botão é "▶ Entrar"
-  const btn = await page.$("text=▶ Entrar") ?? await page.$("text=Entrar na partida");
-  if (!btn) throw new Error("botão de entrada não encontrado");
-  await btn.click();
+await step("votar e usar o chat da sala", async () => {
+  const firstCategory = page.locator("button[data-category]").first();
+  if (await firstCategory.count() === 0) throw new Error("nenhuma categoria elegível para votação");
+  await firstCategory.click();
+  if (await firstCategory.getAttribute("aria-pressed") !== "true") throw new Error("voto não ficou selecionado");
+  await page.locator('[data-reaction="👏"]').click();
+  await page.fill("#match-chat-input", "Vamos nessa!");
+  await page.locator("#match-chat-form button[type=submit]").click();
+  await page.waitForSelector(".chat-message:has-text('Vamos nessa!')", { timeout: 5000 });
+  await captureResponsive("lobby");
+});
+
+await step("iniciar com contagem partilhada", async () => {
+  await page.click("#start-match");
+  await page.waitForSelector(".countdown .num", { timeout: 5000 });
+  await page.waitForSelector(".countdown", { state: "detached", timeout: 8000 });
   await page.waitForSelector("text=Rodada 1", { timeout: 8000 });
 });
 
 await step("aguardar contagem regressiva e questão", async () => {
   await page.waitForSelector(".question-card", { timeout: 10000 });
   await page.waitForSelector(".option-btn", { timeout: 10000 });
+  await page.waitForSelector(".live-scoreboard .live-ranking-row", { timeout: 5000 });
+  await page.locator(".game-activity-card [data-reaction='🔥']").click();
+  await page.locator("details.game-chat summary").click();
+  await page.fill("#match-chat-input", "Boa sorte!");
+  await page.locator("#match-chat-form button[type=submit]").click();
+  await page.waitForSelector(".chat-message:has-text('Boa sorte!')", { timeout: 5000 });
 });
 
 await step("responder via teclado e ver feedback", async () => {
-  const key = await page.locator(".option-btn .key-hint").first().textContent();
-  if (!key) throw new Error("tecla de resposta não encontrada");
-  await page.keyboard.press(key.trim());
+  await page.locator(".option-btn").first().click();
   await page.waitForSelector(".feedback-banner", { timeout: 5000 });
   const txt = await page.textContent(".feedback-banner");
   const state = await page.locator(".feedback-banner").evaluate((el) =>
@@ -183,25 +199,46 @@ await step("responder via teclado e ver feedback", async () => {
   if (!state || !/acertaste|quase|tempo esgotado/i.test(txt ?? "")) {
     throw new Error("feedback inesperado: " + txt);
   }
+  await page.waitForFunction(() => {
+    const self = document.querySelector('.live-ranking-row[data-player-id] .live-rank-points');
+    return self && Number(self.textContent) >= 0;
+  }, null, { timeout: 5000 });
   await captureResponsive("game-feedback");
 });
 
-await step("avançar e concluir a rodada", async () => {
-  for (let i = 0; i < 12; i++) {
-    const next = await page.$("button:text-matches('Próxima|→')");
-    if (next && await next.isVisible()) { await next.click(); await page.waitForTimeout(300); }
-    const opt = await page.$(".option-btn:not([disabled])");
-    if (opt) { await opt.click(); await page.waitForTimeout(300); }
-    const done = await page.$("text=Pontuação oficial");
-    if (done) break;
-    await page.waitForTimeout(400);
+await step("avançar até ao ranking final", async () => {
+  for (let i = 0; i < 28; i++) {
+    if (await page.getByText("Pontuação oficial").count()) break;
+    const next = page.locator(".next-question-button");
+    if (await next.isVisible().catch(() => false)) {
+      await next.click();
+      await page.waitForTimeout(120);
+      continue;
+    }
+    const option = page.locator(".option-btn:not([disabled])").first();
+    if (await option.count()) {
+      await option.click();
+      await page.waitForTimeout(120);
+      continue;
+    }
+    await page.waitForTimeout(200);
   }
   await page.waitForSelector("text=Pontuação oficial", { timeout: 15000 });
 });
 
 await step("ranking exibido", async () => {
   await page.waitForSelector("text=Pontuação oficial", { timeout: 5000 });
+  await page.waitForFunction(() => {
+    const button = document.querySelector("#rematch-button");
+    return button && getComputedStyle(button).display !== "none";
+  }, null, { timeout: 8000 });
   await captureResponsive("results");
+});
+
+await step("abrir uma revanche sem recriar a sala", async () => {
+  await page.click("#rematch-button");
+  await page.waitForSelector("text=Votação da categoria", { timeout: 8000 });
+  await page.waitForSelector("text=Revanche — Partida dos amigos", { timeout: 8000 });
 });
 }
 

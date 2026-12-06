@@ -48,7 +48,15 @@ export class GameEngine {
     return this.currentRound?.questions[this.currentQuestionIndex] ?? null;
   }
 
-  get totalRounds() { return this.snapshot.rounds.length; }
+  private get tiebreakerRoundIndex(): number {
+    const roundId = this.manifest.tiebreakerRoundId;
+    return roundId ? this.snapshot.rounds.findIndex((round) => round.roundId === roundId) : -1;
+  }
+
+  get totalRounds() {
+    const hiddenTiebreaker = this.tiebreakerRoundIndex >= 0 && !this.manifest.tiebreakerActive;
+    return this.snapshot.rounds.length - (hiddenTiebreaker ? 1 : 0);
+  }
 
   startCountdown(): void { this.phase = "countdown"; }
 
@@ -190,6 +198,16 @@ export class GameEngine {
       });
     }
     this.currentRoundIndex = Math.max(0, result.currentRound - 1);
+    if (this.manifest.tiebreakerActive && this.tiebreakerRoundIndex >= 0) {
+      const tieRound = this.snapshot.rounds[this.tiebreakerRoundIndex];
+      const tieHasAttempt = tieRound.questions.some((sq) => this.attempts.has(sq.questionInstanceId));
+      if (!tieHasAttempt) {
+        this.currentRoundIndex = this.tiebreakerRoundIndex;
+        this.currentQuestionIndex = 0;
+        this.phase = "idle";
+        return;
+      }
+    }
     const round = this.snapshot.rounds[this.currentRoundIndex];
     if (round) {
       this.currentQuestionIndex = round.questions.findIndex(

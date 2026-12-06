@@ -1,7 +1,8 @@
 import type {
-  MatchManifest, ResultFile, Snapshot, RankedEntry, TeamStanding, PlayerFile
+  CategoryVote, MatchChatMessage, MatchManifest, MatchParticipant, MatchReaction,
+  MatchActivityState, QuickReaction, ResultFile, Snapshot, RankedEntry, TeamStanding, PlayerFile
 } from "../types/index.js";
-import type { StorageDriver } from "./storage-driver.js";
+import type { StorageDriver, StoredFile } from "./storage-driver.js";
 import { computeRanking } from "../core/ranking-engine.js";
 import { snapshotHash } from "../core/question-engine.js";
 
@@ -46,6 +47,8 @@ function isDateTimeString(value: unknown): value is string {
  * todos os participantes concluem.
  */
 export class SyncManager {
+  private lastChatSentAt = new Map<string, number>();
+
   constructor(private drive: StorageDriver) {}
 
   private matchPath(matchId: string) { return `partidas/${matchId}`; }
@@ -82,7 +85,8 @@ export class SyncManager {
     const manifest = value as Record<string, unknown>;
     if (!hasOnlyKeys(manifest, [
       "schemaVersion", "matchId", "matchType", "title", "createdBy", "createdAtIso",
-      "roster", "rounds", "snapshotHash", "status", "syncWindowMs"
+      "roster", "rounds", "snapshotHash", "status", "syncWindowMs", "startsAtIso",
+      "tiebreakerRoundId", "tiebreakerActive"
     ]) ||
         manifest.schemaVersion !== "1.0.0" ||
         typeof manifest.matchId !== "string" || !/^partida_[a-zA-Z0-9-]+$/.test(manifest.matchId) ||
@@ -96,7 +100,12 @@ export class SyncManager {
         !manifest.rounds.every((round) => this.isRoundConfig(round)) ||
         typeof manifest.snapshotHash !== "string" || !/^[0-9a-f]{8}$/.test(manifest.snapshotHash) ||
         typeof manifest.syncWindowMs !== "number" || !Number.isInteger(manifest.syncWindowMs) ||
-        manifest.syncWindowMs < 5000 || manifest.syncWindowMs > 600000) return false;
+        manifest.syncWindowMs < 5000 || manifest.syncWindowMs > 600000 ||
+        (manifest.startsAtIso !== undefined && !isDateTimeString(manifest.startsAtIso)) ||
+        (manifest.tiebreakerRoundId !== undefined &&
+          (typeof manifest.tiebreakerRoundId !== "string" ||
+           !manifest.rounds.some((round) => (round as { roundId?: unknown }).roundId === manifest.tiebreakerRoundId))) ||
+        (manifest.tiebreakerActive !== undefined && typeof manifest.tiebreakerActive !== "boolean")) return false;
 
     return manifest.roster.every((member: unknown) => {
       if (!member || typeof member !== "object" || Array.isArray(member)) return false;
@@ -134,13 +143,283 @@ export class SyncManager {
       throw new Error("snapshotHash do manifesto nao corresponde ao snapshot.");
     }
     await this.drive.writeFile(
-      `${this.matchPath(manifest.matchId)}/partida.json`,
-      JSON.stringify(manifest, null, 2)
-    );
-    await this.drive.writeFile(
       `${this.matchPath(manifest.matchId)}/perguntas_snapshot.json`,
       JSON.stringify(snapshot, null, 2)
     );
+    for (const member of manifest.roster) {
+      const participant: MatchParticipant = {
+        playerId: member.playerId,
+        displayName: member.displayName,
+        ...(member.avatarId ? { avatarId: member.avatarId } : {}),
+        ...(member.team ? { team: member.team } : {})
+      };
+      await this.drive.writeFile(
+        `${this.matchPath(manifest.matchId)}/participantes/${this.pathSegment(member.playerId)}.json`,
+        JSON.stringify(participant)
+      );
+    }
+    await this.drive.writeFile(
+      `${this.matchPath(manifest.matchId)}/partida.json`,
+      JSON.stringify(manifest, null, 2)
+    );
+  }
+
+  private pathSegment(value: string): string {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 120 || trimmed === "." || trimmed === "..") {
+      throw new Error("Identificador de arquivo inválido.");
+    }
+    return encodeURIComponent(trimmed).replaceAll(".", "%2E");
+  }
+
+  private parseJsonObject(content: string): Record<string, unknown> | null {
+    try {
+      const value: unknown = JSON.parse(content);
+      return value && typeof value === "object" && !Array.isArray(value)
+        ? value as Record<string, unknown>
+        : null;
+    } catch { return null; }
+  }
+
+  private async listFolderDescendants(path: string): Promise<StoredFile[]> {
+    return this.drive.listDescendants
+      ? this.drive.listDescendants(path)
+      : this.drive.list(path);
+  }
+
+  /** Files shared by a room, useful for the lobby and live match listeners. */
+  async loadMatchFiles(matchId: string): Promise<StoredFile[]> {
+    return this.listFolderDescendants(this.matchPath(matchId));
+  }
+
+  subscribeMatchFiles(
+    matchId: string,
+    listener: (files: StoredFile[]) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    if (!this.drive.subscribeDescendants) return null;
+    try {
+      return this.drive.subscribeDescendants(this.matchPath(matchId), listener, onError);
+    } catch (error) {
+      onError?.(asError(error));
+      return null;
+    }
+  }
+
+  async loadParticipants(matchId: string, fallback: MatchParticipant[] = []): Promise<MatchParticipant[]> {
+    const files = await this.listFolderDescendants(`${this.matchPath(matchId)}/participantes`);
+    const participants = new Map(fallback.map((member) => [member.playerId, member]));
+    for (const file of files) {
+      const value = this.parseJsonObject(file.content);
+      if (!value || typeof value.playerId !== "string" || typeof value.displayName !== "string") continue;
+      participants.set(value.playerId, {
+        playerId: value.playerId,
+        displayName: value.displayName,
+        ...(typeof value.avatarId === "string" ? { avatarId: value.avatarId } : {}),
+        ...(typeof value.team === "string" ? { team: value.team } : {})
+      });
+    }
+    return [...participants.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }
+
+  async startMatch(
+    manifest: MatchManifest,
+    snapshot: Snapshot,
+    roster: MatchParticipant[],
+    startsAtIso: string
+  ): Promise<MatchManifest> {
+    if (snapshot.matchId !== manifest.matchId) throw new Error("O snapshot pertence a outra partida.");
+    if (!isDateTimeString(startsAtIso)) throw new Error("Instante de início inválido.");
+    const started: MatchManifest = {
+      ...manifest,
+      roster,
+      snapshotHash: snapshotHash(snapshot),
+      status: "in_progress",
+      startsAtIso,
+      tiebreakerActive: false
+    };
+    // The snapshot lands before the manifest publishes its hash and start time.
+    await this.drive.writeFile(
+      `${this.matchPath(started.matchId)}/perguntas_snapshot.json`,
+      JSON.stringify(snapshot, null, 2)
+    );
+    await this.drive.writeFile(
+      `${this.matchPath(started.matchId)}/partida.json`,
+      JSON.stringify(started, null, 2)
+    );
+    return started;
+  }
+
+  async activateTiebreaker(manifest: MatchManifest): Promise<MatchManifest> {
+    if (!manifest.tiebreakerRoundId) throw new Error("Esta partida não tem rodada de desempate preparada.");
+    if (manifest.tiebreakerActive) return manifest;
+    const updated = {
+      ...manifest,
+      tiebreakerActive: true,
+      startsAtIso: new Date(Date.now() + 3000).toISOString()
+    };
+    await this.drive.writeFile(
+      `${this.matchPath(updated.matchId)}/partida.json`,
+      JSON.stringify(updated, null, 2)
+    );
+    return updated;
+  }
+
+  private parseMatchActivity(files: StoredFile[]): MatchActivityState {
+    const votes = new Map<string, CategoryVote>();
+    const messages = new Map<string, MatchChatMessage>();
+    const reactions = new Map<string, MatchReaction>();
+    for (const file of files) {
+      const value = this.parseJsonObject(file.content);
+      if (!value) continue;
+      if (file.path.includes("/atividade/votos/")) {
+        if (typeof value.playerId === "string" && typeof value.displayName === "string" &&
+            typeof value.categoryId === "string" && typeof value.updatedAtIso === "string") {
+          votes.set(value.playerId, {
+            playerId: value.playerId, displayName: value.displayName,
+            categoryId: value.categoryId, updatedAtIso: value.updatedAtIso
+          });
+        }
+      } else if (file.path.includes("/atividade/reacoes/")) {
+        if (typeof value.playerId === "string" && typeof value.displayName === "string" &&
+            this.isQuickReaction(value.emoji) && typeof value.createdAtIso === "string") {
+          reactions.set(value.playerId, {
+            playerId: value.playerId, displayName: value.displayName,
+            emoji: value.emoji, createdAtIso: value.createdAtIso
+          });
+        }
+      } else if (file.path.includes("/atividade/chat/")) {
+        const entries = Array.isArray(value.messages) ? value.messages : [];
+        for (const entry of entries) {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+          const message = entry as Record<string, unknown>;
+          if (typeof message.id !== "string" || typeof message.playerId !== "string" ||
+              typeof message.displayName !== "string" || typeof message.text !== "string" ||
+              typeof message.createdAtIso !== "string") continue;
+          messages.set(message.id, {
+            id: message.id, playerId: message.playerId,
+            displayName: message.displayName, text: message.text,
+            createdAtIso: message.createdAtIso
+          });
+        }
+      }
+    }
+    return {
+      votes: [...votes.values()].sort((a, b) => a.playerId.localeCompare(b.playerId)),
+      messages: [...messages.values()].sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso)).slice(-40),
+      reactions: [...reactions.values()].sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso))
+    };
+  }
+
+  private isQuickReaction(value: unknown): value is QuickReaction {
+    return value === "👏" || value === "😮" || value === "😂" || value === "🔥" || value === "❤️";
+  }
+
+  async loadMatchActivity(matchId: string) {
+    return this.parseMatchActivity(await this.listFolderDescendants(`${this.matchPath(matchId)}/atividade`));
+  }
+
+  subscribeMatchActivity(
+    matchId: string,
+    listener: (activity: MatchActivityState) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    if (!this.drive.subscribeDescendants) return null;
+    try {
+      return this.drive.subscribeDescendants(
+        `${this.matchPath(matchId)}/atividade`,
+        (files) => listener(this.parseMatchActivity(files)),
+        onError
+      );
+    } catch (error) {
+      onError?.(asError(error));
+      return null;
+    }
+  }
+
+  subscribeResults(
+    matchId: string,
+    listener: (results: ResultFile[]) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    if (!this.drive.subscribeDescendants) return null;
+    try {
+      return this.drive.subscribeDescendants(
+        `${this.matchPath(matchId)}/resultados`,
+        (files) => listener(files.flatMap((file) => {
+          try { return [JSON.parse(file.content) as ResultFile]; }
+          catch { return []; }
+        })),
+        onError
+      );
+    } catch (error) {
+      onError?.(asError(error));
+      return null;
+    }
+  }
+
+  async voteCategory(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    categoryId: string
+  ): Promise<void> {
+    if (!categoryId.trim() || categoryId.length > 80) throw new Error("Categoria inválida.");
+    const vote: CategoryVote = { ...player, categoryId, updatedAtIso: new Date().toISOString() };
+    await this.drive.writeFile(
+      `${this.matchPath(matchId)}/atividade/votos/${this.pathSegment(player.playerId)}.json`,
+      JSON.stringify(vote)
+    );
+  }
+
+  async sendReaction(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    emoji: QuickReaction
+  ): Promise<void> {
+    if (!this.isQuickReaction(emoji)) throw new Error("Reação inválida.");
+    const reaction: MatchReaction = { ...player, emoji, createdAtIso: new Date().toISOString() };
+    await this.drive.writeFile(
+      `${this.matchPath(matchId)}/atividade/reacoes/${this.pathSegment(player.playerId)}.json`,
+      JSON.stringify(reaction)
+    );
+  }
+
+  async sendChat(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    text: string
+  ): Promise<MatchChatMessage> {
+    const cleaned = text.replace(/[\u0000-\u001f\u007f]/g, " ").trim().replace(/\s+/g, " ");
+    if (!cleaned) throw new Error("A mensagem não pode ficar vazia.");
+    if (cleaned.length > 240) throw new Error("A mensagem pode ter até 240 caracteres.");
+    const rateKey = `${matchId}:${player.playerId}`;
+    const now = Date.now();
+    if (now - (this.lastChatSentAt.get(rateKey) ?? Number.NEGATIVE_INFINITY) < 1200) {
+      throw new Error("Aguarda um instante antes de enviar outra mensagem.");
+    }
+    const path = `${this.matchPath(matchId)}/atividade/chat/${this.pathSegment(player.playerId)}.json`;
+    const previous = await this.drive.readFile(path);
+    const previousObject = previous ? this.parseJsonObject(previous) : null;
+    const messages = Array.isArray(previousObject?.messages)
+      ? previousObject.messages.filter((entry): entry is MatchChatMessage =>
+          !!entry && typeof entry === "object" && !Array.isArray(entry) &&
+          typeof (entry as Record<string, unknown>).id === "string" &&
+          typeof (entry as Record<string, unknown>).playerId === "string" &&
+          typeof (entry as Record<string, unknown>).displayName === "string" &&
+          typeof (entry as Record<string, unknown>).text === "string" &&
+          typeof (entry as Record<string, unknown>).createdAtIso === "string")
+      : [];
+    if (messages.length >= 10) throw new Error("Cada jogador pode enviar até 10 mensagens nesta partida.");
+    const message: MatchChatMessage = {
+      id: `${now}_${Math.random().toString(36).slice(2, 8)}`,
+      ...player,
+      text: cleaned,
+      createdAtIso: new Date(now).toISOString()
+    };
+    messages.push(message);
+    await this.drive.writeFile(path, JSON.stringify({ messages: messages.slice(-10) }));
+    this.lastChatSentAt.set(rateKey, now);
+    return message;
   }
 
   async listOpenMatches(): Promise<MatchManifest[]> {

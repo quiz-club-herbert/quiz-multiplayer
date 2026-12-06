@@ -4,7 +4,7 @@ import type { MatchManifest, QuestionPack, RoundConfig } from "../types/index.js
 import { buildSnapshot, snapshotHash } from "../core/question-engine.js";
 import { packsToMap } from "../repositories/questions.js";
 import { createManifest, newMatchId } from "../repositories/matches.js";
-import { gameScreen } from "./game.js";
+import { lobbyScreen } from "./lobby.js";
 
 const MATCH_POLL_INTERVAL_MS = 10_000;
 const SYNC_ERROR_TOAST_COOLDOWN_MS = 30_000;
@@ -193,7 +193,7 @@ export async function matchesScreen(root: HTMLElement, app: App) {
         ])
       ]),
       el("span", { class: `match-status${m.status === "open" ? " is-open" : ""}` }, [
-        m.status === "open" ? "Aberta" : "A decorrer"
+      m.status === "open" ? "Sala aberta" : "A decorrer"
       ]),
       inRoster
         ? el("button", {
@@ -201,9 +201,9 @@ export async function matchesScreen(root: HTMLElement, app: App) {
             onclick: async () => {
               const loaded = await app.sync.loadMatch(m.matchId);
               if (!loaded) { toast("Partida indisponível."); return; }
-              await app.navigate((r, a) => void gameScreen(r, a, loaded.manifest, loaded.snapshot));
+              await app.navigate((r, a) => void lobbyScreen(r, a, loaded.manifest, loaded.snapshot));
             }
-          }, ["▶ Entrar"])
+          }, ["▶ Abrir sala"])
         : el("button", {
             class: "secondary-button compact-button",
             disabled: m.status !== "open",
@@ -211,11 +211,13 @@ export async function matchesScreen(root: HTMLElement, app: App) {
               if (!app.player) return;
               try {
                 await app.sync.joinMatch(m, app.player);
-                toast("Você entrou na partida!");
-                if (!hasRealtimeUpdates) await refreshList();
+                const loaded = await app.sync.loadMatch(m.matchId);
+                if (!loaded) { toast("A sala não está mais disponível."); return; }
+                toast("Entraste na sala!");
+                await app.navigate((r, a) => void lobbyScreen(r, a, loaded.manifest, loaded.snapshot));
               } catch (e) { toast(`Erro: ${(e as Error).message}`); }
             }
-          }, ["Entrar na partida"])
+          }, ["Entrar na sala"])
     ]);
   }
 
@@ -266,6 +268,24 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
   const roundsWrap = el("div", { style: "display:flex;flex-direction:column;gap:14px;margin-top:12px" });
   const summary = el("p", { class: "muted mt" }, [""]);
   const rounds: RoundConfig[] = [];
+
+  function matchRounds(): RoundConfig[] {
+    const configured = rounds.map((round, index) => ({
+      ...round,
+      roundId: `round_${String(index + 1).padStart(2, "0")}`,
+      theme: { packIds: round.theme.packIds === "all" ? "all" as const : [...round.theme.packIds] }
+    }));
+    configured.push({
+      roundId: `round_${String(configured.length + 1).padStart(2, "0")}`,
+      theme: { packIds: "all" },
+      type: "mixed",
+      mode: "normal",
+      difficulty: "mixed",
+      quantity: 3,
+      timeLimitMs: 5000
+    });
+    return configured;
+  }
 
   function packOptions(): HTMLOptionElement[] {
     return [
@@ -353,7 +373,8 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
     const estMs = rounds.reduce((a, r) => a + r.timeLimitMs * r.quantity, 0);
     summary.textContent =
       `Total: ${rounds.length} rodada(s), ${totalQ} perguntas, ` +
-      `tempo máximo de resposta estimado: ${Math.round(estMs / 1000)} s`;
+      `tempo máximo de resposta estimado: ${Math.round(estMs / 1000)} s. ` +
+      "Inclui 3 perguntas de 5 s para desempatar, só se necessário.";
     checkAvailability();
   }
 
@@ -361,7 +382,7 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
   function checkAvailability() {
     try {
       const packsById = packsToMap(packs.map((p) => ({ pack: p, sourceFile: "", validation: null as any })));
-      buildSnapshot({ matchId: "preview", rounds, packsById });
+      buildSnapshot({ matchId: "preview", rounds: matchRounds(), packsById });
       availabilityMsg.replaceChildren(el("span", { class: "success-text" }, ["✓ Há perguntas suficientes para essa configuração."]));
     } catch (e) {
       availabilityMsg.replaceChildren(el("span", { class: "error-text" }, [`✗ ${(e as Error).message}`]));
@@ -373,13 +394,15 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
   } }, ["+ Adicionar rodada"]);
 
   const publishBtn = el("button", {
-    class: "play-button",
+    class: "play-button publish-button",
     onclick: async () => {
       if (!app.player) { toast("Crie seu perfil primeiro."); return; }
       try {
         const matchId = newMatchId();
         const packsById = packsToMap(packs.map((p) => ({ pack: p, sourceFile: "", validation: null as any })));
-        const snapshot = buildSnapshot({ matchId, rounds: [...rounds], packsById });
+        const completeRounds = matchRounds();
+        const tiebreakerRoundId = completeRounds.at(-1)!.roundId;
+        const snapshot = buildSnapshot({ matchId, rounds: completeRounds, packsById });
         const manifest = createManifest({
           matchId,
           matchType: typeSelect.value as any,
@@ -390,12 +413,15 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
             displayName: app.player.displayName,
             avatarId: app.player.avatarId
           }],
-          rounds: [...rounds],
-          snapshotHash: snapshotHash(snapshot)
+          rounds: completeRounds,
+          snapshotHash: snapshotHash(snapshot),
+          tiebreakerRoundId
         });
         await app.sync.publishMatch(manifest, snapshot);
-        toast("Partida publicada!");
-        await app.navigate(async (r, a) => { await matchesScreen(r, a); });
+        toast("Sala publicada! Escolham o tema e comecem quando estiverem prontos.");
+        const loaded = await app.sync.loadMatch(matchId);
+        if (!loaded) throw new Error("Não foi possível carregar a sala publicada.");
+        await app.navigate((r, a) => void lobbyScreen(r, a, loaded.manifest, loaded.snapshot));
       } catch (e) {
         toast(`Erro ao publicar: ${(e as Error).message}`);
       }

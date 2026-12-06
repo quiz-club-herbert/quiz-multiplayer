@@ -30,14 +30,17 @@ export function toast(message: string, ms = 3200) {
   setTimeout(() => t.remove(), ms);
 }
 
-export function countdownOverlay(onDone: () => void, seconds = 3): () => void {
+export function countdownOverlay(onDone: () => void, seconds = 3, beepCallback?: () => void): () => void {
   const overlay = el("div", { class: "countdown" });
   const num = el("div", { class: "num" }, [String(seconds)]);
   overlay.append(num);
   document.body.append(overlay);
   let remaining = seconds;
   const beep = () => {
-    try { (window as any).__sfx?.countdownBeep?.(); } catch { /* sem áudio */ }
+    try {
+      if (beepCallback) beepCallback();
+      else (window as any).__sfx?.countdownBeep?.();
+    } catch { /* sem áudio */ }
   };
   beep();
   const interval = setInterval(() => {
@@ -55,6 +58,94 @@ export function countdownOverlay(onDone: () => void, seconds = 3): () => void {
     }
   }, 900);
   return () => { clearInterval(interval); overlay.remove(); };
+}
+
+/** Countdown tied to a manifest timestamp so every player starts together. */
+export function countdownUntil(
+  startsAtIso: string,
+  onDone: () => void,
+  beep: () => void = () => undefined
+): () => void {
+  const startsAt = Date.parse(startsAtIso);
+  if (!Number.isFinite(startsAt) || startsAt <= Date.now()) {
+    onDone();
+    return () => undefined;
+  }
+
+  const overlay = el("div", { class: "countdown", role: "status", "aria-live": "assertive" });
+  const num = el("div", { class: "num" }, [""]);
+  overlay.append(num);
+  document.body.append(overlay);
+  let lastShown = -1;
+  let interval: ReturnType<typeof setInterval> | null = null;
+  let stopped = false;
+
+  const tick = () => {
+    if (stopped) return;
+    const remaining = startsAt - Date.now();
+    const seconds = Math.max(0, Math.ceil(remaining / 1000));
+    if (seconds !== lastShown && seconds > 0) {
+      lastShown = seconds;
+      num.textContent = String(seconds);
+      num.style.animation = "none";
+      void num.offsetWidth;
+      num.style.animation = "";
+      try { beep(); } catch { /* áudio indisponível não bloqueia a partida */ }
+    }
+    if (remaining <= 0) {
+      if (interval !== null) clearInterval(interval);
+      interval = null;
+      overlay.remove();
+      stopped = true;
+      onDone();
+    }
+  };
+
+  tick();
+  if (!stopped) interval = setInterval(tick, 100);
+  return () => {
+    stopped = true;
+    if (interval !== null) clearInterval(interval);
+    overlay.remove();
+  };
+}
+
+export type ConnectionState = "connected" | "offline" | "reconnecting" | "error";
+
+export function connectionIndicator(onReconnect: () => void) {
+  let state: ConnectionState = navigator.onLine ? "connected" : "offline";
+  const element = el("span", { class: "connection-status", role: "status", "aria-live": "polite" });
+  const labels: Record<ConnectionState, string> = {
+    connected: "● Conectado",
+    offline: "● Sem conexão",
+    reconnecting: "● Reconectando…",
+    error: "● Falha ao sincronizar"
+  };
+  const render = () => {
+    element.className = `connection-status is-${state}`;
+    element.textContent = labels[state];
+    element.dataset.state = state;
+  };
+  const offline = () => { state = "offline"; render(); };
+  const online = () => {
+    state = "reconnecting";
+    render();
+    onReconnect();
+  };
+  const status = {
+    element,
+    markConnected() { state = navigator.onLine ? "connected" : "offline"; render(); },
+    markReconnecting() { state = "reconnecting"; render(); },
+    markError() { state = "error"; render(); },
+    destroy() {
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
+    }
+  };
+  render();
+  window.addEventListener("offline", offline);
+  window.addEventListener("online", online);
+  return status;
 }
 
 export const AVATARS = [

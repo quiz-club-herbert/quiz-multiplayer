@@ -11,6 +11,7 @@ export function createManifest(input: {
   rounds: MatchManifest["rounds"];
   snapshotHash: string;
   syncWindowMs?: number;
+  tiebreakerRoundId?: string;
 }): MatchManifest {
   return {
     schemaVersion: "1.0.0",
@@ -23,7 +24,8 @@ export function createManifest(input: {
     rounds: input.rounds,
     snapshotHash: input.snapshotHash,
     status: "open",
-    syncWindowMs: input.syncWindowMs ?? 120000
+    syncWindowMs: input.syncWindowMs ?? 120000,
+    ...(input.tiebreakerRoundId ? { tiebreakerRoundId: input.tiebreakerRoundId, tiebreakerActive: false } : {})
   };
 }
 

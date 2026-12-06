@@ -1,6 +1,9 @@
 import type { App } from "../app.js";
-import { avatarImage, el } from "../components/ui.js";
-import type { RankedEntry } from "../types/index.js";
+import { avatarImage, connectionIndicator, el } from "../components/ui.js";
+import { createManifest, newMatchId } from "../repositories/matches.js";
+import { snapshotHash } from "../core/question-engine.js";
+import { loadLocalResult } from "../repositories/results.js";
+import type { RankedEntry, Snapshot } from "../types/index.js";
 
 /**
  * Tela de resultados: ranking provisório enquanto houver jogadores pendentes,
@@ -20,22 +23,32 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
     root.append(el("div", { class: "card" }, [el("p", { class: "error-text" }, ["Partida não encontrada."])]));
     return;
   }
-  const { manifest, snapshot } = loaded;
+  let manifest = loaded.manifest;
+  const snapshot = loaded.snapshot;
 
   const statusCard = el("div", { class: "card" }, ["Carregando ranking..."]);
   const rankingCard = el("div", { class: "card", style: "display:none" });
   const teamsCard = el("div", { class: "card", style: "display:none" });
+  const connection = connectionIndicator(() => { void retryPendingSync(); });
   root.append(statusCard, rankingCard, teamsCard,
-    el("div", { class: "row mt" }, [
+    el("div", { class: "row mt results-controls" }, [
       el("button", { class: "secondary-button", onclick: () => void app.navigate(async (r, a) => {
         const { matchesScreen } = await import("./matches.js");
         await matchesScreen(r, a);
       }) }, ["← Partidas"]),
-      el("button", { class: "secondary-button", onclick: () => { void manuallyRefresh(); } }, ["↻ Atualizar"])
+      el("button", { class: "secondary-button", onclick: () => { void manuallyRefresh(); } }, ["↻ Atualizar"]),
+      connection.element,
+      el("button", { id: "rematch-button", class: "play-button rematch-button", style: "display:none", onclick: () => void createRematch() }, [
+        "Revanche", el("span", { class: "button-arrow", "aria-hidden": "true" }, ["↗"])
+      ])
     ]));
 
   let active = true;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let unsubscribeResults: (() => void) | null = null;
+  let unsubscribeMatch: (() => void) | null = null;
+  let enteringTiebreaker = false;
+  let victoryCelebrated = false;
   const stopPolling = () => {
     if (pollTimer !== null) {
       clearInterval(pollTimer);
@@ -45,22 +58,98 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
   app.registerScreenCleanup(() => {
     active = false;
     stopPolling();
+    unsubscribeResults?.();
+    unsubscribeMatch?.();
+    connection.destroy();
   });
 
   let lastPositions = new Map<string, number>();
+
+  function isFirstPlaceTie(ranking: RankedEntry[]): boolean {
+    if (ranking.length < 2) return false;
+    const first = ranking[0];
+    const second = ranking[1];
+    return first.points === second.points &&
+      first.correctCount === second.correctCount &&
+      first.fastestCorrectMs === second.fastestCorrectMs;
+  }
+
+  async function enterTiebreakerIfNeeded(nextManifest = manifest) {
+    if (enteringTiebreaker || !nextManifest.tiebreakerActive || !app.player) return;
+    const ownResult = (await app.sync.loadResults(matchId)).find((result) => result.playerId === app.player?.playerId);
+    const tieRound = snapshot.rounds.find((round) => round.roundId === nextManifest.tiebreakerRoundId);
+    const tieQuestionIds = new Set(tieRound?.questions.map((question) => question.questionInstanceId) ?? []);
+    const ownTieAnswers = ownResult?.answers.filter((answer) => tieQuestionIds.has(answer.questionInstanceId)) ?? [];
+    if (ownResult?.status === "finished" && ownTieAnswers.length >= tieQuestionIds.size) return;
+    enteringTiebreaker = true;
+    const latest = await app.sync.loadMatch(matchId);
+    if (!latest || !active) { enteringTiebreaker = false; return; }
+    const { gameScreen } = await import("./game.js");
+    await app.navigate((r, a) => void gameScreen(r, a, latest.manifest, latest.snapshot));
+  }
+
+  async function activateTiebreaker() {
+    if (!app.player || app.player.playerId !== manifest.createdBy || enteringTiebreaker) return;
+    try {
+      const updated = await app.sync.activateTiebreaker(manifest);
+      manifest = updated;
+      await enterTiebreakerIfNeeded(updated);
+    } catch (error) {
+      statusCard.append(el("p", { class: "error-text" }, [`Não foi possível iniciar o desempate: ${(error as Error).message}`]));
+    }
+  }
+
+  async function createRematch() {
+    if (!app.player) return;
+    try {
+      const latest = await app.sync.loadMatch(matchId);
+      if (!latest) throw new Error("A partida anterior não está disponível.");
+      const rematchId = newMatchId();
+      const rematchSnapshot: Snapshot = { ...latest.snapshot, matchId: rematchId };
+      const rematchManifest = createManifest({
+        matchId: rematchId,
+        matchType: latest.manifest.matchType,
+        title: `Revanche — ${latest.manifest.title}`.slice(0, 120),
+        createdBy: app.player.playerId,
+        roster: latest.manifest.roster,
+        rounds: latest.manifest.rounds,
+        snapshotHash: snapshotHash(rematchSnapshot),
+        tiebreakerRoundId: latest.manifest.tiebreakerRoundId
+      });
+      await app.sync.publishMatch(rematchManifest, rematchSnapshot);
+      const { lobbyScreen } = await import("./lobby.js");
+      await app.navigate((r, a) => void lobbyScreen(r, a, rematchManifest, rematchSnapshot));
+    } catch (error) {
+      statusCard.append(el("p", { class: "error-text" }, [`Não foi possível criar a revanche: ${(error as Error).message}`]));
+    }
+  }
 
   async function refresh() {
     const consolidated = await app.sync.consolidate(manifest, snapshot);
     const { ranking, teams, provisional, pendingPlayers } = consolidated;
     if (!active) return provisional;
 
+    const tiedForFirst = !provisional && isFirstPlaceTie(ranking);
+    const tieButton = tiedForFirst && manifest.tiebreakerRoundId && !manifest.tiebreakerActive &&
+      app.player?.playerId === manifest.createdBy
+      ? el("button", { class: "play-button tiebreaker-button", onclick: () => void activateTiebreaker() }, [
+          "Iniciar desempate · 3 perguntas de 5 s",
+          el("span", { class: "button-arrow", "aria-hidden": "true" }, ["↗"])
+        ])
+      : null;
     statusCard.replaceChildren(
       el("h2", {}, [provisional ? "Ranking provisório" : "Ranking definitivo"]),
       el("p", { class: "muted" }, [
         provisional
           ? `Aguardando: ${pendingPlayers.join(", ") || "—"}. A atualização automática ficará ativa por até ${Math.round(manifest.syncWindowMs / 1000)} s nesta tela.`
           : "Todos os participantes concluíram. Consolidação executada por algoritmo determinístico idêntico em todos os clientes."
-      ])
+      ]),
+      ...(tiedForFirst
+        ? [el("p", { class: "tie-callout" }, [manifest.tiebreakerActive
+          ? "O desempate terminou empatado. A classificação final mantém o empate."
+          : "Empate no primeiro lugar! O anfitrião pode decidir o desempate em três perguntas rápidas."])]
+        : []),
+      ...(tieButton ? [tieButton] : [])
     );
 
     // ---- Pódio ----
@@ -123,10 +212,14 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
 
     // Vitória final
     const winner = ranking[0];
-    if (winner && !provisional) {
+    if (winner && !provisional && !victoryCelebrated) {
+      victoryCelebrated = true;
       app.sfx.victory();
       app.particles.confetti();
     }
+    const rematchButton = root.querySelector<HTMLButtonElement>("#rematch-button");
+    if (rematchButton) rematchButton.style.display = !provisional && !!app.player ? "" : "none";
+    connection.markConnected();
     return provisional;
   }
 
@@ -135,10 +228,26 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
       if (!await refresh()) stopPolling();
     } catch (error) {
       if (!active) return;
+      connection.markError();
       const message = error instanceof Error ? error.message : String(error);
       statusCard.append(el("p", { class: "error-text" }, [
         `Não foi possível atualizar o ranking: ${message}`
       ]));
+    }
+  }
+
+  async function retryPendingSync() {
+    if (!navigator.onLine) return;
+    connection.markReconnecting();
+    try {
+      if (app.player) {
+        const localResult = await loadLocalResult(app.cache, matchId, app.player.playerId);
+        if (localResult) await app.sync.uploadResult(localResult);
+      }
+      await manuallyRefresh();
+      connection.markConnected();
+    } catch {
+      connection.markError();
     }
   }
 
@@ -160,7 +269,23 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
   }
 
   const provisional = await refresh();
-  if (!active || !provisional || manifest.syncWindowMs <= 0) return;
+  if (!active) return;
+
+  unsubscribeResults = app.sync.subscribeResults?.(matchId, () => { void manuallyRefresh(); }, () => {
+    statusCard.append(el("p", { class: "muted" }, ["A ligação ao placar foi interrompida. Usa Atualizar para tentar novamente."]));
+  }) ?? null;
+  unsubscribeMatch = app.sync.subscribeMatchFiles?.(matchId, (files) => {
+    const manifestFile = files.find((file) => file.path.endsWith("/partida.json"));
+    if (!manifestFile) return;
+    try {
+      const next = JSON.parse(manifestFile.content) as typeof manifest;
+      if (next.matchId !== manifest.matchId) return;
+      manifest = next;
+      if (next.tiebreakerActive) void enterTiebreakerIfNeeded(next);
+    } catch { /* ignore malformed manifest updates */ }
+  }, () => undefined) ?? null;
+  if (manifest.tiebreakerActive) void enterTiebreakerIfNeeded(manifest);
+  if (!provisional || manifest.syncWindowMs <= 0 || unsubscribeResults) return;
 
   const pollDeadlineMs = Date.now() + manifest.syncWindowMs;
   pollTimer = setInterval(async () => {

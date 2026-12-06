@@ -1,0 +1,86 @@
+import { describe, expect, it, vi } from "vitest";
+import { MemoryStorageDriver } from "../../src/services/storage-driver.js";
+import { SyncManager } from "../../src/services/sync-manager.js";
+
+const player = { playerId: "jogador_ana", displayName: "Ana" };
+
+describe("atividade sincronizada da partida", () => {
+  it("mantém o voto e a reação separados por jogador", async () => {
+    const sync = new SyncManager(new MemoryStorageDriver());
+
+    await sync.voteCategory("partida_teste", player, "historia");
+    await sync.sendReaction("partida_teste", player, "👏");
+    await sync.voteCategory("partida_teste", { playerId: "jogador_bia", displayName: "Bia" }, "ciencia");
+
+    const activity = await sync.loadMatchActivity("partida_teste");
+    expect(activity.votes.map((vote) => [vote.playerId, vote.categoryId])).toEqual([
+      ["jogador_ana", "historia"], ["jogador_bia", "ciencia"]
+    ]);
+    expect(activity.reactions).toHaveLength(1);
+    expect(activity.reactions[0]).toMatchObject({ playerId: "jogador_ana", emoji: "👏" });
+  });
+
+  it("valida o texto, limita a 240 caracteres e impede spam local", async () => {
+    const sync = new SyncManager(new MemoryStorageDriver());
+    await expect(sync.sendChat("partida_teste", player, "   ")).rejects.toThrow(/vazia/i);
+    await expect(sync.sendChat("partida_teste", player, "x".repeat(241))).rejects.toThrow(/240/);
+    await sync.sendChat("partida_teste", player, "Boa sorte!");
+    await expect(sync.sendChat("partida_teste", player, "Vamos!")).rejects.toThrow(/aguarda/i);
+    expect((await sync.loadMatchActivity("partida_teste")).messages).toHaveLength(1);
+  });
+
+  it("publica mensagens com IDs distintos e devolve as 40 mais recentes", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-06T12:00:00.000Z"));
+    const sync = new SyncManager(new MemoryStorageDriver());
+
+    for (let index = 0; index < 42; index++) {
+      const sender = { playerId: `jogador_${index % 5}`, displayName: `Jogador ${index % 5}` };
+      await sync.sendChat("partida_teste", sender, `Mensagem ${index}`);
+      vi.advanceTimersByTime(1600);
+    }
+
+    const activity = await sync.loadMatchActivity("partida_teste");
+    expect(activity.messages).toHaveLength(40);
+    expect(activity.messages[0].text).toBe("Mensagem 2");
+    expect(activity.messages.at(-1)?.text).toBe("Mensagem 41");
+    vi.useRealTimers();
+  });
+
+  it("assina os arquivos descendentes da pasta da partida", () => {
+    let publish!: (files: Awaited<ReturnType<MemoryStorageDriver["listDescendants"]>>) => void;
+    const driver = Object.assign(new MemoryStorageDriver(), {
+      subscribeDescendants: vi.fn((_path: string, listener: typeof publish) => {
+        publish = listener;
+        return () => undefined;
+      })
+    });
+    const listener = vi.fn();
+    const sync = new SyncManager(driver);
+
+    const stop = sync.subscribeMatchFiles("partida_teste", listener);
+    const files = [] as unknown as Awaited<ReturnType<MemoryStorageDriver["listDescendants"]>>;
+    publish(files);
+
+    expect(stop).toBeTypeOf("function");
+    expect(driver.subscribeDescendants).toHaveBeenCalledWith("partidas/partida_teste", expect.any(Function), undefined);
+    expect(listener).toHaveBeenCalledWith(files);
+  });
+
+  it("sincroniza um novo countdown quando o anfitrião ativa o desempate", async () => {
+    const sync = new SyncManager(new MemoryStorageDriver());
+    const match = {
+      schemaVersion: "1.0.0" as const, matchId: "partida_teste", matchType: "individual" as const,
+      title: "Teste", createdBy: "jogador_ana", createdAtIso: "2026-12-06T12:00:00.000Z",
+      roster: [player], rounds: [{ roundId: "round_02", theme: { packIds: "all" as const }, type: "mixed" as const, mode: "normal" as const, difficulty: "mixed" as const, quantity: 3, timeLimitMs: 5000 }],
+      snapshotHash: "deadbeef", status: "in_progress" as const, syncWindowMs: 120000,
+      tiebreakerRoundId: "round_02", tiebreakerActive: false
+    };
+    const now = Date.now();
+
+    const activated = await sync.activateTiebreaker(match);
+
+    expect(activated.tiebreakerActive).toBe(true);
+    expect(Date.parse(activated.startsAtIso ?? "")).toBeGreaterThanOrEqual(now + 2500);
+  });
+});

@@ -54,9 +54,20 @@ jobs:
         run: npm run validate:questions -- public/packs/
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
-      - name: Build static site
+      - name: Build local demo for game-flow smoke
+        env:
+          VITE_FIREBASE_API_KEY: ""
+          VITE_FIREBASE_AUTH_DOMAIN: ""
+          VITE_FIREBASE_PROJECT_ID: ""
+          VITE_FIREBASE_APP_ID: ""
+          VITE_QUIZ_ADMIN_EMAIL: ""
+          VITE_FIREBASE_ADMIN_API_URL: ""
+        run: npm run build -- --mode smoke
+      - name: Test full game flow in browser
+        run: npm run smoke:ui
+      - name: Build published Firebase site
         run: npm run build
-      - name: Run browser smoke test
+      - name: Test private login screen in browser
         run: npm run smoke:ui
       - name: Configure Pages
         uses: actions/configure-pages@v6

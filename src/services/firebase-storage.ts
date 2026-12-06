@@ -272,4 +272,25 @@ export class FirebaseStorageDriver implements StorageDriver {
       return null;
     }
   }
+
+  subscribeDescendants(
+    folderPath: string,
+    listener: (files: StoredFile[]) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    const folder = normalizedPath(folderPath, true);
+    if (!folder) return null;
+    try {
+      return this.firestore.listenQuery(
+        FILES_COLLECTION,
+        { field: "ancestors", operator: "array-contains", value: folder },
+        (records) => listener(records.map(storedFile).filter((file): file is StoredFile => file !== null)),
+        (error) => onError?.(asError(error))
+      );
+    } catch (error) {
+      onError?.(asError(error));
+      return null;
+    }
+  }
+
 }

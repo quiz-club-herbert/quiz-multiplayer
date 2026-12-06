@@ -4,7 +4,7 @@ Quiz de velocidade para grupos de amigos. Escolha um avatar, monte partidas em v
 
 ## Estado da versão online
 
-O [Quiz Club está publicado](https://quiz-club-herbert.github.io/quiz-multiplayer/) e ligado ao Firebase. A pipeline validou o Worker, os testes de unidade e de regras, os pacotes, o build e o smoke test do navegador. O login de administrador e o fluxo de contas de jogador foram verificados na versão online. Ainda não há jogadores convidados nem partidas ativas.
+O [Quiz Club está publicado](https://quiz-club-herbert.github.io/quiz-multiplayer/) e ligado ao Firebase. O login de administrador e o fluxo de contas de jogador foram verificados na versão online. Ainda não há jogadores convidados nem partidas ativas.
 
 Firebase permanece no plano Spark (US$ 0/mês); o Worker está no Cloudflare Workers Free, com logs persistentes desativados. Não foi adicionado cartão, ativada faturação nem iniciado teste pago.
 
@@ -13,6 +13,20 @@ Firebase permanece no plano Spark (US$ 0/mês); o Worker está no Cloudflare Wor
 O administrador entra com a conta Google `qquizherbert@gmail.com`. Ele cria cada jogador no painel usando nome e senha inicial; o jogador pode mudar a própria senha, e o administrador pode redefini-la ou revogar o acesso. Não há inscrição pública. As regras do Firestore aceitam somente o administrador verificado e membros ativos.
 
 O Firebase Auth associa cada nome a um endereço interno reservado; o jogador só vê o nome. Gestão de contas passa pelo Worker `workers/firebase-admin-api`, que guarda a chave privada em Cloudflare Worker Secrets. O app usa Firestore para compartilhar partidas e pacotes; Google Drive não é necessário para jogar. Consulte [Firebase Spark e login privado](docs/FIREBASE_SETUP.md) e o [guia de publicação](docs/GITHUB_PAGES_SETUP.md).
+
+## Partidas com amigos
+
+Quem cria a partida abre uma sala de espera para que os jogadores votem na
+categoria, conversem e enviem reações. O anfitrião inicia uma contagem comum de
+três segundos. Durante o jogo, a resposta e a explicação aparecem logo após a
+seleção; o placar ao vivo anima mudanças de posição. Um empate no primeiro lugar
+pode seguir para três perguntas de desempate mais rápidas. No final, qualquer
+jogador pode abrir uma revanche com a mesma sala e participantes.
+
+O chat aceita até 10 mensagens por pessoa e partida, com no máximo 240
+caracteres cada; a sala mostra as 40 mensagens mais recentes. As reações
+desaparecem automaticamente após cinco segundos. O indicador de conexão avisa
+quando a rede cai e tenta sincronizar de novo quando regressa.
 
 ## Rodar localmente
 
@@ -30,6 +44,9 @@ Sem as quatro variáveis Firebase, o app usa os pacotes de exemplo e guarda os d
     npm run validate:questions -- public/packs/
     npm run build
     npm run smoke:ui
+
+O GitHub Actions também executa o smoke do jogo em modo local e, depois,
+verifica a tela de login da versão Firebase antes da publicação.
 
 ## Avatares e regras do jogo
 

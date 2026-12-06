@@ -114,6 +114,48 @@ export interface MatchManifest {
   status: "open" | "in_progress" | "consolidating" | "finalized" | "cancelled";
   /** Tempo máximo de atualização automática na tela de resultados, em ms. */
   syncWindowMs: number;
+  /** Instante comum de início publicado pelo anfitrião. */
+  startsAtIso?: string;
+  /** Rodada reservada e escondida até haver empate no primeiro lugar. */
+  tiebreakerRoundId?: string;
+  tiebreakerActive?: boolean;
+}
+
+export interface MatchParticipant {
+  playerId: string;
+  displayName: string;
+  avatarId?: string;
+  team?: string;
+}
+
+export interface CategoryVote {
+  playerId: string;
+  displayName: string;
+  categoryId: string;
+  updatedAtIso: string;
+}
+
+export interface MatchChatMessage {
+  id: string;
+  playerId: string;
+  displayName: string;
+  text: string;
+  createdAtIso: string;
+}
+
+export type QuickReaction = "👏" | "😮" | "😂" | "🔥" | "❤️";
+
+export interface MatchReaction {
+  playerId: string;
+  displayName: string;
+  emoji: QuickReaction;
+  createdAtIso: string;
+}
+
+export interface MatchActivityState {
+  votes: CategoryVote[];
+  messages: MatchChatMessage[];
+  reactions: MatchReaction[];
 }
 
 export interface TeamStanding { team: string; score: number; }

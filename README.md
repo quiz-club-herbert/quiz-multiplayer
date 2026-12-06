@@ -4,7 +4,7 @@ Quiz de velocidade para grupos de amigos. Escolha um avatar, monte partidas em v
 
 ## Estado da versão online
 
-O [Quiz Club está publicado](https://quiz-club-herbert.github.io/quiz-multiplayer/) e ligado ao Firebase. O login de administrador e o fluxo de contas de jogador foram verificados na versão online. Ainda não há jogadores convidados nem partidas ativas.
+O [Quiz Club 2.0 está publicado](https://quiz-club-herbert.github.io/quiz-multiplayer/) e ligado ao Firebase. A pipeline passou os testes de unidade e regras, o smoke de jogo completo e o smoke de login Firebase. O login de administrador e o fluxo de contas de jogador foram verificados na versão online. Ainda não há jogadores convidados nem partidas ativas.
 
 Firebase permanece no plano Spark (US$ 0/mês); o Worker está no Cloudflare Workers Free, com logs persistentes desativados. Não foi adicionado cartão, ativada faturação nem iniciado teste pago.
 

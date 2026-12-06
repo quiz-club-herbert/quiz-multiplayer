@@ -31,4 +31,5 @@ Original prompt: Build Quiz Club 2.0 with attractive animated UI and avatars, ma
 - The tiebreaker is reserved but skipped during normal play; the host can start it after a final first-place tie. Results offer a new lobby for a rematch.
 - Local checks passed: 123 unit tests, 24 focused feature tests, TypeScript build, question validation, and full LocalSim Playwright flow. Screenshots were inspected at desktop and mobile widths; no console errors or horizontal overflow appeared.
 - Local Firestore emulator rules tests could not start because this machine has Java 17 and current Firebase Tools requires Java 21. GitHub Actions already provisions Java 21 and runs rules tests; the workflow now runs both the complete LocalSim game smoke and the configured Firebase login smoke before deployment.
+- Published commit `6184258`; GitHub Actions run `47699723082` passed every check, including the Firestore emulator rules, both browser smoke flows, and GitHub Pages deploy. Confirmed the live page and its lobby/game/results assets return HTTP 200 and contain the new voting, tiebreaker, and rematch UI.
 - No paid services or billing settings were added or changed.

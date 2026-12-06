@@ -61,4 +61,4 @@
 - [x] Update smoke automation to vote, start, answer, inspect live score, use chat/reactions, finish, and rematch in local simulation.
 - [x] Run targeted tests, full `npm test`, question validation, builds, and Playwright smoke; visually inspect desktop and mobile screenshots and browser errors. Local Firestore emulator testing needs Java 21; GitHub Actions provisions Java 21 and runs rules tests before deployment.
 - [x] Update the README and progress notes with the live lobby behavior, write bounds, and no-new-paid-service architecture.
-- [ ] Review the diff for secrets/generated files, commit only the implementation, tests, and these two design artifacts, push `main`, and confirm the GitHub Pages workflow deployment.
+- [x] Review the diff for secrets/generated files, commit only the implementation, tests, and these two design artifacts, push `main`, and confirm the GitHub Pages workflow deployment (`6184258`; workflow `47699723082` passed).

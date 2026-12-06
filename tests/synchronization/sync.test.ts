@@ -75,6 +75,24 @@ describe("protocolo descentralizado via StorageDriver", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("discovers valid manifests with 100 rounds", async () => {
+    const round = makeRounds()[0];
+    const rounds = Array.from({ length: 100 }, (_, index) => ({
+      ...round,
+      roundId: `round_${String(index + 1).padStart(2, "0")}`
+    }));
+    const manifest = createManifest({
+      matchId: "partida_cem-rodadas", matchType: "individual", title: "Cem rodadas",
+      createdBy: "j1", roster: makeRoster(), rounds, snapshotHash: "deadbeef"
+    });
+    const driver = Object.assign(new MemoryStorageDriver(), {
+      listOpenMatchManifests: vi.fn(async () => [JSON.stringify(manifest)])
+    });
+
+    await expect(new SyncManager(driver).listOpenMatches()).resolves.toEqual([manifest]);
+    expect(manifest.rounds).toHaveLength(100);
+  });
+
   it("returns null when the storage driver does not support realtime subscriptions", () => {
     const sync = new SyncManager(new MemoryStorageDriver());
     expect(sync.subscribeOpenMatches(vi.fn())).toBeNull();

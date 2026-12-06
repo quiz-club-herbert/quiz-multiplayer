@@ -34,7 +34,7 @@ export class SyncManager {
   private isRoundConfig(value: unknown): boolean {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const round = value as Record<string, unknown>;
-    if (typeof round.roundId !== "string" || !/^round_\d{2}$/.test(round.roundId)) return false;
+    if (typeof round.roundId !== "string" || !/^round_\d{2,}$/.test(round.roundId)) return false;
 
     const theme = round.theme;
     if (!theme || typeof theme !== "object" || Array.isArray(theme)) return false;

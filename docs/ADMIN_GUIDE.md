@@ -26,13 +26,21 @@ Lista das partidas abertas/em andamento com botão **Cancelar** (escreve
 Resumo de pacotes válidos, total de perguntas, modo de operação e driver de storage.
 
 ## Permissões reais
-- No modo Firebase, qualquer utilizador autenticado pode ler e alterar o catálogo,
-  as partidas e os resultados partilhados. Não há lista de acesso privada por grupo;
-  partilhe o endereço apenas com os amigos e não guarde informação privada no app.
-- As regras Firestore exigem autenticação e negam exclusões pelo cliente. Cancelar
-  uma partida atualiza o manifesto para `status: "cancelled"`.
+- No modo Firebase, só o administrador verificado e membros ativos convidados podem
+  ler o jogo. O Worker administra a lista de membros; jogadores não podem convidar
+  outros nem modificar o próprio estado de acesso.
+- Membros ativos podem gravar arquivos em `partidas/`. Pacotes em `perguntas/` e a
+  lista de membros ficam sob controle do administrador. Exclusões pelo cliente são
+  negadas; cancelar uma partida atualiza o manifesto para `status: "cancelled"`.
 - No modo de demonstração, os dados ficam neste navegador e não são sincronizados
   com outras contas.
+
+## Login e convites
+
+O administrador entra com a conta Google definida no projeto. Pelo painel, cria uma
+conta por jogador e entrega nome e senha inicial em privado. O jogador entra pelo
+formulário de nome/senha e pode alterar a própria senha em **Ajustes rápidos**. O
+administrador pode redefinir a senha ou revogar a conta. Não há cadastro público.
 
 ## Importar um pacote
 Em **Adicionar pacote de perguntas**, selecione um `.json` do computador. O app

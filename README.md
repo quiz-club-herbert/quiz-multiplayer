@@ -4,20 +4,22 @@ Quiz de velocidade para grupos de amigos. Escolha um avatar, monte partidas em v
 
 ## Estado da versão online
 
-O GitHub Pages está publicado e o workflow passou por testes, validação dos pacotes, build e smoke test. A publicação atual abre em modo de demonstração enquanto o Worker de administração e a configuração final do Firebase não forem publicados. Ainda não há partidas partilhadas.
+O [Quiz Club está publicado](https://quiz-club-herbert.github.io/quiz-multiplayer/) e ligado ao Firebase. A pipeline validou o Worker, os testes de unidade e de regras, os pacotes, o build e o smoke test do navegador. O login de administrador e o fluxo de contas de jogador foram verificados na versão online. Ainda não há jogadores convidados nem partidas ativas.
+
+Firebase permanece no plano Spark (US$ 0/mês); o Worker está no Cloudflare Workers Free, com logs persistentes desativados. Não foi adicionado cartão, ativada faturação nem iniciado teste pago.
 
 ## Login e acesso às partidas
 
-O requisito é ter contas criadas pelo administrador, login por nome e senha, mudança de senha pelo próprio jogador e redefinição pelo administrador. O Firebase continua no plano Spark, sem faturação, cartão ou teste pago. O login Google não foi ativado e as regras do Firestore permanecem fechadas até o fluxo privado estar pronto.
+O administrador entra com a conta Google `qquizherbert@gmail.com`. Ele cria cada jogador no painel usando nome e senha inicial; o jogador pode mudar a própria senha, e o administrador pode redefini-la ou revogar o acesso. Não há inscrição pública. As regras do Firestore aceitam somente o administrador verificado e membros ativos.
 
-O Firebase Auth associa senha a um email interno; o jogador vê apenas o nome. As contas são criadas pelo administrador, podem mudar a própria senha, e o admin pode redefinir ou revogar acesso. Operações administrativas passam pelo Worker em `workers/firebase-admin-api`, sem credenciais no JavaScript público. Cloud Functions foram excluídas porque o deploy exige Blaze. Consulte [Firebase Spark e login privado](docs/FIREBASE_SETUP.md) antes de ativar o serviço.
+O Firebase Auth associa cada nome a um endereço interno reservado; o jogador só vê o nome. Gestão de contas passa pelo Worker `workers/firebase-admin-api`, que guarda a chave privada em Cloudflare Worker Secrets. O app usa Firestore para compartilhar partidas e pacotes; Google Drive não é necessário para jogar. Consulte [Firebase Spark e login privado](docs/FIREBASE_SETUP.md) e o [guia de publicação](docs/GITHUB_PAGES_SETUP.md).
 
 ## Rodar localmente
 
     npm ci
     npm run dev
 
-Sem as quatro variáveis Firebase, o app usa os pacotes de exemplo e guarda os dados localmente.
+Sem as quatro variáveis Firebase, o app usa os pacotes de exemplo e guarda os dados localmente, em modo de demonstração.
 
 ## Verificações
 
@@ -37,4 +39,4 @@ Cada jogador cronometra a resposta no próprio dispositivo, do momento em que a 
 
 ## Publicar
 
-O repositório público `quiz-club-herbert/quiz-multiplayer` usa GitHub Pages e GitHub Actions. Veja [docs/GITHUB_PAGES_SETUP.md](docs/GITHUB_PAGES_SETUP.md) e [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) antes de configurar o Firebase. Não publique regras permissivas nem adicione segredos ao repositório.
+O repositório público `quiz-club-herbert/quiz-multiplayer` usa GitHub Pages e GitHub Actions. Veja [docs/GITHUB_PAGES_SETUP.md](docs/GITHUB_PAGES_SETUP.md) e [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) para manter o serviço. Não publique regras permissivas nem adicione segredos ao repositório.

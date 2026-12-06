@@ -58,7 +58,8 @@ export interface RankingInput {
 /**
  * Ranking determinístico executado por TODOS os clientes.
  * Resultados fora da lista congelada, duplicados por identidade
- * (matchId+playerId+questionInstanceId) ou após o prazo são descartados.
+ * (matchId+playerId+questionInstanceId) ou com resposta acima do tempo da
+ * questão são descartados.
  */
 export function computeRanking(input: RankingInput): RankedEntry[] {
   const allowedPlayers = new Set(input.roster.map((r) => r.playerId));

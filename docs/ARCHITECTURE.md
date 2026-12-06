@@ -63,9 +63,11 @@ src/
    recarga retoma da próxima pendência via resultado persistido.
 4. **Consolidação** — qualquer cliente baixa todos os resultados e executa o mesmo
    algoritmo: recalcula a correção pelo snapshot (ignora o campo `correct` declarado),
-   descarta fora do roster/prazo/duplicados e dá +1 ao(s) mais rápido(s) correto(s)
-   por questão (empate exato em ms → +1 para cada). Ranking **provisório** enquanto
-   há pendentes; **definitivo** após a janela (`syncWindowMs`).
+   descarta resultados fora do roster, duplicados ou respostas acima do tempo da
+    questão e dá +1 ao(s) mais rápido(s) correto(s) por questão (empate exato em ms
+    → +1 para cada). Ranking **provisório** enquanto há jogadores pendentes;
+    torna-se **definitivo** quando todos submetem o resultado. A tela consulta
+    automaticamente por até `syncWindowMs`; depois, a atualização é manual.
 
 ## Determinismo
 

@@ -3,9 +3,9 @@ import { avatarImage, el } from "../components/ui.js";
 import type { RankedEntry } from "../types/index.js";
 
 /**
- * Tela de resultados: ranking (provisório até o prazo, depois definitivo),
- * pódio com confetes, classificação por equipes e estatísticas separadas
- * (velocidade na pergunta x acertos totais x pontuação oficial).
+ * Tela de resultados: ranking provisório enquanto houver jogadores pendentes,
+ * atualização automática limitada pela janela de sincronização, pódio com
+ * confetes, classificação por equipes e estatísticas separadas.
  */
 export async function resultsScreen(root: HTMLElement, app: App, matchId: string) {
   root.append(el("header", { class: "page-heading results-heading" }, [
@@ -31,21 +31,35 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
         const { matchesScreen } = await import("./matches.js");
         await matchesScreen(r, a);
       }) }, ["← Partidas"]),
-      el("button", { class: "secondary-button", onclick: () => { void refresh(); } }, ["↻ Atualizar"])
+      el("button", { class: "secondary-button", onclick: () => { void manuallyRefresh(); } }, ["↻ Atualizar"])
     ]));
+
+  let active = true;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  const stopPolling = () => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+  app.registerScreenCleanup(() => {
+    active = false;
+    stopPolling();
+  });
 
   let lastPositions = new Map<string, number>();
 
   async function refresh() {
     const consolidated = await app.sync.consolidate(manifest, snapshot);
     const { ranking, teams, provisional, pendingPlayers } = consolidated;
+    if (!active) return provisional;
 
     statusCard.replaceChildren(
       el("h2", {}, [provisional ? "Ranking provisório" : "Ranking definitivo"]),
       el("p", { class: "muted" }, [
         provisional
-          ? `Aguardando: ${pendingPlayers.join(", ") || "—"} (janela de sincronização de ${Math.round(manifest.syncWindowMs / 1000)} s). Resultados fora do prazo não entram na consolidação.`
-          : "Todos os participantes concluíram dentro do prazo. Consolidação final executada por algoritmo determinístico idêntico em todos os clientes."
+          ? `Aguardando: ${pendingPlayers.join(", ") || "—"}. A atualização automática ficará ativa por até ${Math.round(manifest.syncWindowMs / 1000)} s nesta tela.`
+          : "Todos os participantes concluíram. Consolidação executada por algoritmo determinístico idêntico em todos os clientes."
       ])
     );
 
@@ -113,6 +127,19 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
       app.sfx.victory();
       app.particles.confetti();
     }
+    return provisional;
+  }
+
+  async function manuallyRefresh() {
+    try {
+      await refresh();
+    } catch (error) {
+      if (!active) return;
+      const message = error instanceof Error ? error.message : String(error);
+      statusCard.append(el("p", { class: "error-text" }, [
+        `Não foi possível atualizar o ranking: ${message}`
+      ]));
+    }
   }
 
   function rankingRow(app: App, manifest: any, e: RankedEntry): HTMLElement {
@@ -132,11 +159,27 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
     ]);
   }
 
-  await refresh();
-  // Atualiza automaticamente enquanto houver pendentes
-  const poll = setInterval(async () => {
-    const loaded2 = await app.sync.loadMatch(matchId).catch(() => null);
-    if (!loaded2 || loaded2.manifest.status === "finalized") { clearInterval(poll); return; }
-    await refresh();
+  const provisional = await refresh();
+  if (!active || !provisional || manifest.syncWindowMs <= 0) return;
+
+  const pollDeadlineMs = Date.now() + manifest.syncWindowMs;
+  pollTimer = setInterval(async () => {
+    if (!active) { stopPolling(); return; }
+    if (Date.now() >= pollDeadlineMs) {
+      stopPolling();
+      statusCard.append(el("p", { class: "muted polling-paused" }, [
+        "Atualização automática pausada no fim da janela de sincronização. Usa Atualizar para consultar novamente."
+      ]));
+      return;
+    }
+    if (document.hidden) return;
+    try {
+      if (!await refresh()) stopPolling();
+    } catch {
+      stopPolling();
+      statusCard.append(el("p", { class: "muted polling-paused" }, [
+        "A atualização automática foi pausada. Usa Atualizar para tentar novamente."
+      ]));
+    }
   }, 15000);
 }

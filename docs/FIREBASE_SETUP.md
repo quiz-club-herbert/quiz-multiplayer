@@ -114,8 +114,21 @@ na aba **Firestore → Usage** e confirme os limites atuais na documentação de
 [quotas do Firestore](https://firebase.google.com/docs/firestore/quotas) e do
 [plano Spark](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans).
 
-Para dez amigos a jogar algumas vezes por dia, estes limites tendem a deixar
-margem, mas cada leitura de documento, escrita, armazenamento e atualização em
-tempo real conta para a utilização. O app usa um índice pequeno de partidas
-abertas e, quando a quota termina, a sincronização fica pausada até renovar.
-O recurso de TTL, backups, PITR e outros recursos pagos não são usados.
+O número de jogadores, isoladamente, não garante que uma quota nunca será
+atingida: a utilização também depende da duração das partidas e de quantas abas
+ficam abertas. A tela de resultados consulta automaticamente até ao fim da
+`syncWindowMs` (predefinida em 120 segundos; máximo de 10 minutos) e depois para;
+o botão **Atualizar** continua disponível para uma consulta manual. O app também
+usa um índice pequeno com atualizações em tempo real para encontrar partidas
+abertas. Acompanhe **Firestore → Usage**; se uma quota terminar, a sincronização
+pausa até renovar, sem cobrança. TTL, backups, PITR e outros recursos pagos não
+são usados.
+
+Estimativa conservadora para a tela de resultados, com dez jogadores e todos a
+deixarem a página aberta durante a janela padrão: sete consultas periódicas por
+página, até dez documentos de resultado por consulta, mais a leitura inicial do
+manifesto, snapshot e resultados — cerca de **820 leituras por partida** no
+total. Com a janela máxima de dez minutos, esse teto estimado sobe para cerca de
+**4.020 leituras por partida**. Isto não inclui leituras das outras telas nem
+atualizações manuais; a utilização real costuma ser menor quando as pessoas
+saem da tela ou todos concluem cedo.

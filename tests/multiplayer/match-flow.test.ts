@@ -99,8 +99,8 @@ describe("fluxo multiplayer descentralizado", () => {
 
     for (const r of results) await sync.uploadResult(r);
 
-    const consolidated1 = await sync.consolidate(manifest, snapshot, { nowMs: Date.now() });
-    const consolidated2 = await sync.consolidate(manifest, snapshot, { nowMs: Date.now() });
+    const consolidated1 = await sync.consolidate(manifest, snapshot);
+    const consolidated2 = await sync.consolidate(manifest, snapshot);
 
     // Determinismo: dois clientes consolidam igual
     expect(consolidated1.ranking).toEqual(consolidated2.ranking);
@@ -119,14 +119,14 @@ describe("fluxo multiplayer descentralizado", () => {
 
   it("ranking provisório enquanto há pendentes; definitivo após todos concluírem", async () => {
     const { sync, matchId, manifest, snapshot } = await setup();
-    const first = await sync.consolidate(manifest, snapshot, { nowMs: Date.now() });
+    const first = await sync.consolidate(manifest, snapshot);
     expect(first.provisional).toBe(true);
     expect(first.pendingPlayers.length).toBe(3);
 
     // um jogador termina
     const res = answeredResult(matchId, "jogador_ana", [], []);
     await sync.uploadResult(res);
-    const second = await sync.consolidate(manifest, snapshot, { nowMs: Date.now() });
+    const second = await sync.consolidate(manifest, snapshot);
     expect(second.provisional).toBe(true);
     expect(second.pendingPlayers).toEqual(["jogador_beto", "jogador_clara"]);
   });

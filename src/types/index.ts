@@ -112,7 +112,7 @@ export interface MatchManifest {
   rounds: RoundConfig[];
   snapshotHash: string;
   status: "open" | "in_progress" | "consolidating" | "finalized" | "cancelled";
-  /** prazo de sincronização por rodada (ms) após o término local do jogador. */
+  /** Tempo máximo de atualização automática na tela de resultados, em ms. */
   syncWindowMs: number;
 }
 

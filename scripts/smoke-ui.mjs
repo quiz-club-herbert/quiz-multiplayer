@@ -49,14 +49,43 @@ async function captureResponsive(name) {
     await page.screenshot({ path: join(reviewDir, name + "-desktop.png"), fullPage: true });
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  const horizontalOverflow = await page.evaluate(() =>
-    document.documentElement.scrollWidth > window.innerWidth
-  );
+  let responsiveLayoutProblem = await page.evaluate(() => {
+    if (document.documentElement.scrollWidth > window.innerWidth) return "há conteúdo horizontal fora do ecrã móvel";
+    const header = document.querySelector(".app-topbar");
+    const brand = header?.querySelector(".brand-lockup");
+    const tools = header?.querySelector(".topbar-tools");
+    if (!brand || !tools) return null;
+    const brandBox = brand.getBoundingClientRect();
+    const toolsBox = tools.getBoundingClientRect();
+    if (brandBox.right > toolsBox.left + 1) return "a marca sobrepõe os controlos do cabeçalho móvel";
+    if (toolsBox.right > header.getBoundingClientRect().right - 1) return "os controlos do cabeçalho saem do cartão móvel";
+    const brandName = brand.querySelector(".brand-name");
+    if (brandName && brandName.scrollWidth > brandName.clientWidth + 1) return "o nome da marca está cortado no cabeçalho móvel";
+    if (tools.scrollWidth > tools.clientWidth + 1) return "o texto dos controlos do cabeçalho está cortado no ecrã móvel";
+    return null;
+  });
   if (reviewDir) {
     await page.screenshot({ path: join(reviewDir, name + "-mobile.png"), fullPage: true });
   }
+  await page.setViewportSize({ width: 320, height: 720 });
+  const narrowLayoutProblem = await page.evaluate(() => {
+    if (document.documentElement.scrollWidth > window.innerWidth) return "há conteúdo horizontal fora do ecrã estreito";
+    const header = document.querySelector(".app-topbar");
+    const brand = header?.querySelector(".brand-lockup");
+    const tools = header?.querySelector(".topbar-tools");
+    if (!brand || !tools) return null;
+    const brandBox = brand.getBoundingClientRect();
+    const toolsBox = tools.getBoundingClientRect();
+    const brandName = brand.querySelector(".brand-name");
+    if (brandBox.right > toolsBox.left + 1) return "a marca sobrepõe os controlos no ecrã estreito";
+    if (toolsBox.right > header.getBoundingClientRect().right - 1) return "os controlos saem do cartão no ecrã estreito";
+    if (brandName && brandName.scrollWidth > brandName.clientWidth + 1) return "o nome da marca está cortado no ecrã estreito";
+    if (tools.scrollWidth > tools.clientWidth + 1) return "o texto dos controlos está cortado no ecrã estreito";
+    return null;
+  });
+  responsiveLayoutProblem ??= narrowLayoutProblem;
   await page.setViewportSize(viewport);
-  if (horizontalOverflow) throw new Error("há conteúdo horizontal fora do ecrã móvel");
+  if (responsiveLayoutProblem) throw new Error(responsiveLayoutProblem);
 }
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));

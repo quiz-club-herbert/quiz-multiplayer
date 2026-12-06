@@ -40,9 +40,10 @@ function isDateTimeString(value: unknown): value is string {
 
 /**
  * Protocolo descentralizado (secao 12): manifesto imutavel, registros
- * individuais cumulativos com revision, fila de sincronizacao, prazo de
- * janela (syncWindowMs) para ranking provisório -> definitivo, consolidacao
- * deterministica executada por qualquer cliente.
+ * individuais cumulativos com revision, fila de sincronizacao e consolidacao
+ * deterministica dos resultados disponiveis. A tela de resultados limita o
+ * polling automatico a `syncWindowMs`; o ranking só fica definitivo quando
+ * todos os participantes concluem.
  */
 export class SyncManager {
   constructor(private drive: StorageDriver) {}
@@ -249,18 +250,12 @@ export class SyncManager {
 
   // ---- Consolidação ----
 
-  /**
-   * Ranking provisório enquanto ha participantes pendentes dentro da janela;
-   * definitivo apos o prazo (resultados fora da janela NAO entram no ranking
-   * consolidado, mesmo que cheguem depois).
-   */
+  /** Consolidates the result files currently available for the frozen roster. */
   async consolidate(
     manifest: MatchManifest,
-    snapshot: Snapshot,
-    opts: { nowMs?: number } = {}
+    snapshot: Snapshot
   ): Promise<{ ranking: RankedEntry[]; teams: TeamStanding[]; provisional: boolean; pendingPlayers: string[] }> {
     const results = await this.loadResults(manifest.matchId);
-    const now = opts.nowMs ?? Date.now();
 
     const finishedIds = new Set(
       results.filter((r) => r.status === "finished").map((r) => r.playerId)
@@ -270,21 +265,16 @@ export class SyncManager {
       .filter((id) => !finishedIds.has(id));
     const provisional = pendingPlayers.length > 0;
 
-    // Janela de sincronizacao: resultados aceitos se publicados ate o prazo.
-    const cutoffIso = new Date(now).toISOString();
-    const accepted = results; // prazo materializado via windowMs no cliente que consolida
-
     const maxRound = Math.max(
       ...results.map((r) => r.currentRound),
       ...manifest.roster.map(() => 1)
     );
     const ranking = computeRanking({
       snapshot,
-      results: accepted,
+      results,
       roster: manifest.roster,
       maxRoundReached: maxRound
     });
-    void cutoffIso; // metadados de prazo podem ser verificados no protocolo de sincronização
 
     const teams = this.computeTeams(manifest, ranking);
     return { ranking, teams, provisional, pendingPlayers };

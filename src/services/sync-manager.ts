@@ -16,6 +16,22 @@ export class SyncManager {
 
   private matchPath(matchId: string) { return `partidas/${matchId}`; }
 
+  private parseOpenMatchManifests(contents: string[]): MatchManifest[] {
+    const manifests: MatchManifest[] = [];
+    const seen = new Set<string>();
+    for (const content of contents) {
+      try {
+        const manifest = JSON.parse(content) as MatchManifest;
+        if ((manifest.status === "open" || manifest.status === "in_progress") &&
+            typeof manifest.matchId === "string" && !seen.has(manifest.matchId)) {
+          seen.add(manifest.matchId);
+          manifests.push(manifest);
+        }
+      } catch { /* malformed manifests are excluded from the lobby */ }
+    }
+    return manifests;
+  }
+
   // ---- Publicacao e descoberta (secao 3.1) ----
 
   async publishMatch(manifest: MatchManifest, snapshot: Snapshot): Promise<void> {
@@ -44,17 +60,22 @@ export class SyncManager {
         .filter((file) => file.path.endsWith("/partida.json"))
         .map((file) => file.content);
     }
-    const manifests: MatchManifest[] = [];
-    const seen = new Set<string>();
-    for (const content of manifestContents) {
-      try {
-        const m = JSON.parse(content) as MatchManifest;
-        if (m.status === "open" || m.status === "in_progress") {
-          if (!seen.has(m.matchId)) { seen.add(m.matchId); manifests.push(m); }
-        }
-      } catch { /* pacote invalido fica fora da lista (diagnostico no admin) */ }
-    }
-    return manifests;
+    return this.parseOpenMatchManifests(manifestContents);
+  }
+
+  /**
+   * Subscribe to indexed manifests when the driver supports realtime updates.
+   * Returns null for local/legacy drivers so callers can use a polling fallback.
+   */
+  subscribeOpenMatches(
+    listener: (matches: MatchManifest[]) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    if (!this.drive.subscribeOpenMatches) return null;
+    return this.drive.subscribeOpenMatches(
+      (contents) => listener(this.parseOpenMatchManifests(contents)),
+      onError
+    );
   }
 
   async loadMatch(matchId: string): Promise<{ manifest: MatchManifest; snapshot: Snapshot } | null> {

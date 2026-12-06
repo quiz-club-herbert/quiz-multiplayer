@@ -6,12 +6,8 @@ import { packsToMap } from "../repositories/questions.js";
 import { createManifest, newMatchId } from "../repositories/matches.js";
 import { gameScreen } from "./game.js";
 
-let pollTimer: ReturnType<typeof setInterval> | null = null;
-function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
-
 /** Tela de partidas abertas + criação + lobby. */
 export async function matchesScreen(root: HTMLElement, app: App) {
-  stopPolling();
   root.append(el("header", { class: "page-heading" }, [
     el("div", {}, [
       el("p", { class: "eyebrow" }, ["ESCOLHE O TEU PRÓXIMO DESAFIO"]),
@@ -55,8 +51,7 @@ export async function matchesScreen(root: HTMLElement, app: App) {
   listCard.append(listWrap);
   root.append(listCard);
 
-  async function refreshList() {
-    const matches = await app.sync.listOpenMatches();
+  function renderMatches(matches: MatchManifest[]) {
     if (matches.length === 0) {
       listWrap.replaceChildren(el("div", { class: "empty-state" }, [
         el("span", { class: "empty-state-icon", "aria-hidden": "true" }, ["✦"]),
@@ -67,6 +62,15 @@ export async function matchesScreen(root: HTMLElement, app: App) {
     }
     listWrap.replaceChildren(...matches.map((m) => matchRow(app, m)));
   }
+
+  async function refreshList() {
+    try { renderMatches(await app.sync.listOpenMatches()); }
+    catch (error) { toast(`Não foi possível carregar partidas: ${(error as Error).message}`); }
+  }
+
+  let hasRealtimeUpdates = false;
+  let active = true;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   function matchRow(app: App, m: MatchManifest): HTMLElement {
     const inRoster = app.player ? m.roster.some((r) => r.playerId === app.player!.playerId) : false;
@@ -102,15 +106,30 @@ export async function matchesScreen(root: HTMLElement, app: App) {
               try {
                 await app.sync.joinMatch(m, app.player);
                 toast("Você entrou na partida!");
-                await refreshList();
+                if (!hasRealtimeUpdates) await refreshList();
               } catch (e) { toast(`Erro: ${(e as Error).message}`); }
             }
           }, ["Entrar na partida"])
     ]);
   }
 
-  await refreshList();
-  pollTimer = setInterval(() => void refreshList(), 10000);
+  const unsubscribe = app.sync.subscribeOpenMatches(
+    renderMatches,
+    (error) => toast(`A sincronização ao vivo falhou: ${error.message}`)
+  );
+  hasRealtimeUpdates = unsubscribe !== null;
+  app.registerScreenCleanup(() => {
+    active = false;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    unsubscribe?.();
+  });
+  if (!unsubscribe) {
+    await refreshList();
+    if (active) pollTimer = setInterval(() => void refreshList(), 10000);
+  }
 }
 
 async function homeScreenLazy(root: HTMLElement, app: App) {

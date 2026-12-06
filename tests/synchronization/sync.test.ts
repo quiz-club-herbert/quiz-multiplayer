@@ -21,6 +21,50 @@ function makeRounds() {
 }
 
 describe("protocolo descentralizado via StorageDriver", () => {
+  it("streams only unique open manifests and exposes listener cleanup/errors", () => {
+    const open = createManifest({
+      matchId: "partida_aberta", matchType: "individual", title: "Aberta",
+      createdBy: "j1", roster: [], rounds: makeRounds(), snapshotHash: "hash"
+    });
+    const inProgress = { ...open, matchId: "partida_rodando", status: "in_progress" as const };
+    const closed = { ...open, matchId: "partida_fechada", status: "finished" as const };
+    let publish!: (raw: string[]) => void;
+    let reportError!: (error: Error) => void;
+    const unsubscribe = vi.fn();
+    const driver = Object.assign(new MemoryStorageDriver(), {
+      subscribeOpenMatches(listener: (raw: string[]) => void, onError?: (error: Error) => void) {
+        publish = listener;
+        reportError = onError ?? (() => undefined);
+        return unsubscribe;
+      }
+    });
+    const listener = vi.fn();
+    const onError = vi.fn();
+    const sync = new SyncManager(driver);
+
+    const stop = sync.subscribeOpenMatches(listener, onError);
+    expect(typeof stop).toBe("function");
+    publish([
+      JSON.stringify(open),
+      "not json",
+      JSON.stringify(inProgress),
+      JSON.stringify(closed),
+      JSON.stringify(open)
+    ]);
+    expect(listener).toHaveBeenCalledWith([open, inProgress]);
+
+    const failure = new Error("listener failed");
+    reportError(failure);
+    expect(onError).toHaveBeenCalledWith(failure);
+    stop?.();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("returns null when the storage driver does not support realtime subscriptions", () => {
+    const sync = new SyncManager(new MemoryStorageDriver());
+    expect(sync.subscribeOpenMatches(vi.fn())).toBeNull();
+  });
+
   it("prefers indexed open-match manifests when the driver supports them", async () => {
     const manifest = createManifest({
       matchId: "partida_indexada", matchType: "individual", title: "Indexada",
@@ -164,6 +208,19 @@ describe("protocolo descentralizado via StorageDriver", () => {
     expect(ids).toContain("mitologia.deuses_gregos");
     expect(ids).not.toContain("conflito.idem");
     expect(catalog.conflicts.length).toBe(1);
+  });
+
+  it("descobre pacotes em subpastas usando a capacidade recursiva do driver", async () => {
+    const drive = new MemoryStorageDriver();
+    await drive.writeFile("perguntas/ciencia/astronomia.json", packText);
+    const direct = vi.spyOn(drive, "list");
+    const descendants = vi.spyOn(drive, "listDescendants");
+
+    const catalog = await buildCatalog(drive);
+
+    expect(catalog.valid.map((entry) => entry.pack.packId)).toContain(pack.packId);
+    expect(descendants).toHaveBeenCalledWith("perguntas");
+    expect(direct).not.toHaveBeenCalled();
   });
 
   it("validação do CLI e da aplicação usam as mesmas regras", () => {

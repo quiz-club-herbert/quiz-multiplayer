@@ -21,7 +21,9 @@ export interface Catalog {
  */
 export async function buildCatalog(drive: StorageDriver): Promise<Catalog> {
   const catalog: Catalog = { valid: [], invalid: [], conflicts: [] };
-  const files = await drive.list("perguntas");
+  const files = drive.listDescendants
+    ? await drive.listDescendants("perguntas")
+    : await drive.list("perguntas");
   const parsed: { file: string; pack: QuestionPack }[] = [];
 
   for (const f of files) {

@@ -33,6 +33,8 @@ export interface App {
   driveRootFolderId: string | null;
   /** troca de tela: cada tela registra um render(root: HTMLElement) */
   navigate(render: (root: HTMLElement, app: App) => void | Promise<void>): Promise<void>;
+  /** Registra recursos da tela atual para liberar ao navegar para outra tela. */
+  registerScreenCleanup(cleanup: () => void): void;
   setPlayer(p: PlayerFile | null): Promise<void>;
   setDriveRootFolder(folderId: string): void;
   importDriveQuestionPack(fileId: string, fileName: string): Promise<void>;
@@ -97,6 +99,7 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
 
   const sync = new SyncManager(driver);
   const player = await loadPlayer(cache);
+  const screenCleanups = new Set<() => void>();
 
   const app: App = {
     driver, auth, sync, cache, sfx, particles, settings, player,
@@ -107,6 +110,10 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
       ? "Configuração Google incompleta. Preenche o Client ID, a chave da API e o número do projeto para ligar o Drive."
       : undefined,
     async navigate(render) {
+      for (const cleanup of screenCleanups) {
+        try { cleanup(); } catch { /* a mudança de tela segue mesmo se uma limpeza falhar */ }
+      }
+      screenCleanups.clear();
       const root = document.getElementById("app")!;
       root.replaceChildren();
       const screen = document.createElement("div");
@@ -114,6 +121,9 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
       root.append(screen);
       await render(screen, app);
       window.scrollTo({ top: 0 });
+    },
+    registerScreenCleanup(cleanup) {
+      screenCleanups.add(cleanup);
     },
     async setPlayer(p) {
       app.player = p;

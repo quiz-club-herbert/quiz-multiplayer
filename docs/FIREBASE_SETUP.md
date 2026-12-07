@@ -39,8 +39,8 @@ Configuração publicada do Worker:
 As otimizações observam apenas o arquivo canônico do manifesto na sala e no
 placar. O estado transitório (chat, votos, reações, presença e última resposta
 para o placar ao vivo) fica no Durable Object; resultados completos são
-persistidos no Firestore ao fim de cada rodada e da partida. O novo frontend
-está em publicação pelo workflow do Pages.
+persistidos no Firestore ao fim de cada rodada e da partida. O frontend 2.0 foi
+publicado no Pages pelo workflow do GitHub após passar testes, regras e smokes.
 
 O segredo de service account permite gerir contas e membership do jogo. Ele não é incluído no bundle público nem no repositório. Para rotacioná-lo, crie uma nova chave, atualize o Worker Secret e depois revogue as chaves antigas que não estiverem em uso.
 

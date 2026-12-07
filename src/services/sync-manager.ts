@@ -3,6 +3,7 @@ import type {
   MatchActivityState, QuickReaction, ResultFile, Snapshot, RankedEntry, TeamStanding, PlayerFile
 } from "../types/index.js";
 import type { StorageDriver, StoredFile } from "./storage-driver.js";
+import type { RoomConnectionStatus } from "./live-room-client.js";
 import { computeRanking } from "../core/ranking-engine.js";
 import { snapshotHash } from "../core/question-engine.js";
 
@@ -39,6 +40,28 @@ function isDateTimeString(value: unknown): value is string {
     calendarDate.getUTCDate() === day;
 }
 
+export interface LiveRoomTransport {
+  loadActivity(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">): Promise<MatchActivityState>;
+  subscribeActivity(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    listener: (activity: MatchActivityState) => void,
+    onError?: (error: Error) => void,
+    onStatus?: (status: RoomConnectionStatus) => void
+  ): () => void;
+  voteCategory(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, categoryId: string): Promise<void>;
+  sendReaction(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, emoji: QuickReaction): Promise<void>;
+  sendChat(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, text: string): Promise<MatchChatMessage>;
+  publishResult(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, result: ResultFile): Promise<void>;
+  syncResult(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, result: ResultFile): Promise<void>;
+  retryConnection(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">): void;
+  joinMatch(matchId: string, participant: MatchParticipant): Promise<MatchManifest>;
+  startMatch(
+    matchId: string, playerId: string, rounds: MatchManifest["rounds"], snapshot: Snapshot, startsAtIso: string
+  ): Promise<MatchManifest>;
+  activateTiebreaker(matchId: string, playerId: string): Promise<MatchManifest>;
+}
+
 /**
  * Protocolo descentralizado (secao 12): manifesto imutavel, registros
  * individuais cumulativos com revision, fila de sincronizacao e consolidacao
@@ -49,9 +72,17 @@ function isDateTimeString(value: unknown): value is string {
 export class SyncManager {
   private lastChatSentAt = new Map<string, number>();
 
-  constructor(private drive: StorageDriver) {}
+  constructor(private drive: StorageDriver, private liveRoom?: LiveRoomTransport) {}
+
+  get hasLiveRoom(): boolean { return this.liveRoom !== undefined; }
 
   private matchPath(matchId: string) { return `partidas/${matchId}`; }
+
+  private requireFirebaseRoomControl(): void {
+    if (this.drive.kind === "firebase" && !this.liveRoom) {
+      throw new Error("O serviço de sala autenticado não está configurado. Atualiza a página ou contacta o administrador.");
+    }
+  }
 
   private isRoundConfig(value: unknown): boolean {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -206,6 +237,38 @@ export class SyncManager {
     }
   }
 
+  subscribeMatchManifest(
+    matchId: string,
+    listener: (manifest: MatchManifest) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    const manifestPath = `${this.matchPath(matchId)}/partida.json`;
+    const accept = (content: string | null) => {
+      if (!content) return;
+      try {
+        const parsed: unknown = JSON.parse(content);
+        if (this.isOpenMatchManifest(parsed) && parsed.matchId === matchId) listener(parsed);
+      } catch { /* malformed updates leave the last valid manifest in place */ }
+    };
+
+    if (this.drive.subscribeFile) {
+      try {
+        return this.drive.subscribeFile(manifestPath, (file) => {
+          if (file?.path === manifestPath) accept(file.content);
+        }, onError);
+      } catch (error) {
+        onError?.(asError(error));
+        return null;
+      }
+    }
+
+    if (!this.drive.subscribeDescendants) return null;
+    return this.subscribeMatchFiles(matchId, (files) => {
+      const file = files.find((item) => item.path === manifestPath);
+      if (file) accept(file.content);
+    }, onError);
+  }
+
   async loadParticipants(matchId: string, fallback: MatchParticipant[] = []): Promise<MatchParticipant[]> {
     const files = await this.listFolderDescendants(`${this.matchPath(matchId)}/participantes`);
     const participants = new Map(fallback.map((member) => [member.playerId, member]));
@@ -228,8 +291,12 @@ export class SyncManager {
     roster: MatchParticipant[],
     startsAtIso: string
   ): Promise<MatchManifest> {
+    this.requireFirebaseRoomControl();
     if (snapshot.matchId !== manifest.matchId) throw new Error("O snapshot pertence a outra partida.");
     if (!isDateTimeString(startsAtIso)) throw new Error("Instante de início inválido.");
+    if (this.liveRoom) {
+      return this.liveRoom.startMatch(manifest.matchId, manifest.createdBy, manifest.rounds, snapshot, startsAtIso);
+    }
     const started: MatchManifest = {
       ...manifest,
       roster,
@@ -251,8 +318,10 @@ export class SyncManager {
   }
 
   async activateTiebreaker(manifest: MatchManifest): Promise<MatchManifest> {
+    this.requireFirebaseRoomControl();
     if (!manifest.tiebreakerRoundId) throw new Error("Esta partida não tem rodada de desempate preparada.");
     if (manifest.tiebreakerActive) return manifest;
+    if (this.liveRoom) return this.liveRoom.activateTiebreaker(manifest.matchId, manifest.createdBy);
     const updated = {
       ...manifest,
       tiebreakerActive: true,
@@ -315,15 +384,51 @@ export class SyncManager {
     return value === "👏" || value === "😮" || value === "😂" || value === "🔥" || value === "❤️";
   }
 
-  async loadMatchActivity(matchId: string) {
+  async loadMatchActivity(
+    matchId: string,
+    player?: Pick<MatchParticipant, "playerId" | "displayName">
+  ) {
+    if (this.liveRoom) {
+      if (!player) throw new Error("É necessário identificar o jogador para abrir a sala ao vivo.");
+      return this.liveRoom.loadActivity(matchId, player);
+    }
     return this.parseMatchActivity(await this.listFolderDescendants(`${this.matchPath(matchId)}/atividade`));
+  }
+
+  publishResult(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    result: ResultFile
+  ): Promise<void> {
+    return this.liveRoom?.publishResult(matchId, player, result) ?? Promise.resolve();
+  }
+
+  syncLiveResult(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    result: ResultFile
+  ): Promise<void> {
+    return this.liveRoom?.syncResult(matchId, player, result) ?? Promise.resolve();
+  }
+
+  retryLiveRoom(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">): void {
+    this.liveRoom?.retryConnection(matchId, player);
   }
 
   subscribeMatchActivity(
     matchId: string,
     listener: (activity: MatchActivityState) => void,
-    onError?: (error: Error) => void
+    onError?: (error: Error) => void,
+    player?: Pick<MatchParticipant, "playerId" | "displayName">,
+    onStatus?: (status: RoomConnectionStatus) => void
   ): (() => void) | null {
+    if (this.liveRoom) {
+      if (!player) {
+        onError?.(new Error("É necessário identificar o jogador para abrir a sala ao vivo."));
+        return null;
+      }
+      return this.liveRoom.subscribeActivity(matchId, player, listener, onError, onStatus);
+    }
     if (!this.drive.subscribeDescendants) return null;
     try {
       return this.drive.subscribeDescendants(
@@ -347,8 +452,8 @@ export class SyncManager {
       return this.drive.subscribeDescendants(
         `${this.matchPath(matchId)}/resultados`,
         (files) => listener(files.flatMap((file) => {
-          try { return [JSON.parse(file.content) as ResultFile]; }
-          catch { return []; }
+          const result = this.parseResultFile(file, matchId);
+          return result ? [result] : [];
         })),
         onError
       );
@@ -364,6 +469,7 @@ export class SyncManager {
     categoryId: string
   ): Promise<void> {
     if (!categoryId.trim() || categoryId.length > 80) throw new Error("Categoria inválida.");
+    if (this.liveRoom) return this.liveRoom.voteCategory(matchId, player, categoryId);
     const vote: CategoryVote = { ...player, categoryId, updatedAtIso: new Date().toISOString() };
     await this.drive.writeFile(
       `${this.matchPath(matchId)}/atividade/votos/${this.pathSegment(player.playerId)}.json`,
@@ -377,6 +483,7 @@ export class SyncManager {
     emoji: QuickReaction
   ): Promise<void> {
     if (!this.isQuickReaction(emoji)) throw new Error("Reação inválida.");
+    if (this.liveRoom) return this.liveRoom.sendReaction(matchId, player, emoji);
     const reaction: MatchReaction = { ...player, emoji, createdAtIso: new Date().toISOString() };
     await this.drive.writeFile(
       `${this.matchPath(matchId)}/atividade/reacoes/${this.pathSegment(player.playerId)}.json`,
@@ -397,6 +504,11 @@ export class SyncManager {
     if (now - (this.lastChatSentAt.get(rateKey) ?? Number.NEGATIVE_INFINITY) < 1200) {
       throw new Error("Aguarda um instante antes de enviar outra mensagem.");
     }
+    if (this.liveRoom) {
+      const message = await this.liveRoom.sendChat(matchId, player, cleaned);
+      this.lastChatSentAt.set(rateKey, now);
+      return message;
+    }
     const path = `${this.matchPath(matchId)}/atividade/chat/${this.pathSegment(player.playerId)}.json`;
     const previous = await this.drive.readFile(path);
     const previousObject = previous ? this.parseJsonObject(previous) : null;
@@ -409,7 +521,6 @@ export class SyncManager {
           typeof (entry as Record<string, unknown>).text === "string" &&
           typeof (entry as Record<string, unknown>).createdAtIso === "string")
       : [];
-    if (messages.length >= 10) throw new Error("Cada jogador pode enviar até 10 mensagens nesta partida.");
     const message: MatchChatMessage = {
       id: `${now}_${Math.random().toString(36).slice(2, 8)}`,
       ...player,
@@ -417,7 +528,7 @@ export class SyncManager {
       createdAtIso: new Date(now).toISOString()
     };
     messages.push(message);
-    await this.drive.writeFile(path, JSON.stringify({ messages: messages.slice(-10) }));
+    await this.drive.writeFile(path, JSON.stringify({ messages: messages.slice(-100) }));
     this.lastChatSentAt.set(rateKey, now);
     return message;
   }
@@ -472,6 +583,14 @@ export class SyncManager {
   // ---- Participantes (lista congelada no inicio) ----
 
   async joinMatch(manifest: MatchManifest, player: PlayerFile): Promise<MatchManifest> {
+    this.requireFirebaseRoomControl();
+    if (this.liveRoom) {
+      return this.liveRoom.joinMatch(manifest.matchId, {
+        playerId: player.playerId,
+        displayName: player.displayName,
+        ...(player.avatarId ? { avatarId: player.avatarId } : {})
+      });
+    }
     const already = manifest.roster.some((r) => r.playerId === player.playerId);
     const roster = already
       ? manifest.roster.map((member) => member.playerId === player.playerId
@@ -521,10 +640,24 @@ export class SyncManager {
     const files = await this.drive.list(`${this.matchPath(matchId)}/resultados`);
     const results: ResultFile[] = [];
     for (const f of files) {
-      try { results.push(JSON.parse(f.content) as ResultFile); }
-      catch { /* diagnostico admin */ }
+      const result = this.parseResultFile(f, matchId);
+      if (result) results.push(result);
     }
     return results;
+  }
+
+  private parseResultFile(file: StoredFile, matchId: string): ResultFile | null {
+    const value = this.parseJsonObject(file.content);
+    if (!value) return null;
+    const playerId = value.playerId;
+    if (value.schemaVersion !== "1.0.0" || value.matchId !== matchId ||
+        typeof playerId !== "string" || !/^jogador_[A-Za-z0-9_-]{1,120}$/.test(playerId) ||
+        file.path !== `${this.matchPath(matchId)}/resultados/${this.pathSegment(playerId)}.json` ||
+        typeof value.revision !== "number" || !Number.isInteger(value.revision) || value.revision < 0 ||
+        typeof value.currentRound !== "number" || !Number.isInteger(value.currentRound) || value.currentRound < 0 ||
+        (value.status !== "joined" && value.status !== "playing" && value.status !== "finished" && value.status !== "abandoned") ||
+        !Array.isArray(value.answers) || !isDateTimeString(value.updatedAtIso)) return null;
+    return value as unknown as ResultFile;
   }
 
   // ---- Consolidação ----

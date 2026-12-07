@@ -11,6 +11,14 @@ export async function savePlayer(cache: CacheManager, player: PlayerFile): Promi
   await cache.set(KEY, player);
 }
 
+export function bindPlayerToUid(player: PlayerFile, uid: string): PlayerFile {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new Error("Identificador Firebase inválido.");
+  const playerId = `jogador_${uid}`;
+  return player.playerId === playerId
+    ? player
+    : { ...player, playerId, updatedAt: new Date().toISOString() };
+}
+
 export function createPlayer(displayName: string, avatarId: string): PlayerFile {
   const now = new Date().toISOString();
   const uuid =

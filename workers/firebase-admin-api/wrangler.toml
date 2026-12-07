@@ -13,3 +13,11 @@ enabled = false
 ADMIN_EMAIL = "qquizherbert@gmail.com"
 FIREBASE_PROJECT_ID = "quiz-club-516904"
 ALLOWED_ORIGINS = "https://quiz-club-herbert.github.io,http://localhost:5173"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "QuizRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QuizRoom"]

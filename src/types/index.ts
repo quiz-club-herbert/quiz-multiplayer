@@ -156,6 +156,9 @@ export interface MatchActivityState {
   votes: CategoryVote[];
   messages: MatchChatMessage[];
   reactions: MatchReaction[];
+  onlinePlayers?: { playerId: string; displayName: string }[];
+  /** Resultados de sessão transmitidos pela sala WebSocket, sem leitura repetida no Firestore. */
+  liveResults?: ResultFile[];
 }
 
 export interface TeamStanding { team: string; score: number; }

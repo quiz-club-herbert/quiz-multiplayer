@@ -44,6 +44,12 @@ export interface StorageDriver {
     listener: (files: StoredFile[]) => void,
     onError?: (error: Error) => void
   ): (() => void) | null;
+  /** Observes one canonical logical file without loading every descendant. */
+  subscribeFile?(
+    path: string,
+    listener: (file: StoredFile | null) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null;
 }
 
 /** Implementação em memória — usada nos testes e como fallback seguro. */

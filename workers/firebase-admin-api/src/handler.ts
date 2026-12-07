@@ -7,6 +7,12 @@ export interface WorkerEnv {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_API_KEY?: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
+  ROOMS?: RoomNamespaceBinding;
+}
+
+export interface RoomNamespaceBinding {
+  idFromName(name: string): unknown;
+  get(id: any): { fetch(request: Request): Promise<Response> };
 }
 
 export interface AdminIdentity {
@@ -26,6 +32,28 @@ export interface AdminWorkerServices {
   createMember(username: string, password: string, env: WorkerEnv): Promise<MemberAccount>;
   resetPassword(uid: string, password: string, env: WorkerEnv): Promise<void>;
   removeMember(uid: string, env: WorkerEnv): Promise<void>;
+}
+
+export interface RoomIdentity {
+  uid: string;
+  email: string;
+  playerId: string;
+  displayName: string;
+  isAdmin: boolean;
+}
+
+export type RoomManifestMutation =
+  | {
+      type: "join";
+      playerId: string;
+      participant: { playerId: string; displayName: string; avatarId?: string; team?: string };
+    }
+  | { type: "start"; playerId: string; rounds: unknown; snapshot: unknown; startsAtIso: string }
+  | { type: "tiebreaker"; playerId: string };
+
+export interface RoomWorkerServices {
+  authorizeRoom(token: string, matchId: string, playerId: string, env: WorkerEnv): Promise<RoomIdentity | null>;
+  mutateRoom(token: string, matchId: string, mutation: RoomManifestMutation, env: WorkerEnv): Promise<Record<string, unknown> | null>;
 }
 
 function originList(env: WorkerEnv): Set<string> {

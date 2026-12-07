@@ -47,6 +47,94 @@ describe("atividade sincronizada da partida", () => {
     vi.useRealTimers();
   });
 
+  it("não impõe um teto de dez mensagens por jogador no simulador", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-06T12:00:00.000Z"));
+    const sync = new SyncManager(new MemoryStorageDriver());
+    const sender = { playerId: "jogador_ana", displayName: "Ana" };
+
+    for (let index = 0; index < 12; index++) {
+      await sync.sendChat("partida_teste", sender, `Mensagem ${index}`);
+      vi.advanceTimersByTime(1300);
+    }
+
+    expect((await sync.loadMatchActivity("partida_teste")).messages).toHaveLength(12);
+    vi.useRealTimers();
+  });
+
+  it("delega atividade para a sala ao vivo quando configurada", async () => {
+    const player = { playerId: "jogador_ana", displayName: "Ana" };
+    const liveRoom = {
+      loadActivity: vi.fn(async () => ({ votes: [], messages: [], reactions: [], onlinePlayers: [] })),
+      subscribeActivity: vi.fn(() => () => undefined),
+      voteCategory: vi.fn(async () => undefined),
+      sendReaction: vi.fn(async () => undefined),
+      sendChat: vi.fn(async () => ({ id: "m1", ...player, text: "oi", createdAtIso: new Date().toISOString() })),
+      publishResult: vi.fn(async () => undefined),
+      syncResult: vi.fn(async () => undefined),
+      retryConnection: vi.fn(),
+      joinMatch: vi.fn(async () => ({ matchId: "partida_teste" } as never)),
+      startMatch: vi.fn(async () => ({ matchId: "partida_teste" } as never)),
+      activateTiebreaker: vi.fn(async () => ({ matchId: "partida_teste" } as never))
+    };
+    const sync = new SyncManager(new MemoryStorageDriver(), liveRoom);
+    const listener = vi.fn();
+    const onError = vi.fn();
+    const onStatus = vi.fn();
+
+    await sync.loadMatchActivity("partida_teste", player);
+    sync.subscribeMatchActivity("partida_teste", listener, onError, player, onStatus);
+    await sync.voteCategory("partida_teste", player, "Ciência");
+    await sync.sendReaction("partida_teste", player, "👏");
+    await sync.sendChat("partida_teste", player, "oi");
+
+    expect(liveRoom.loadActivity).toHaveBeenCalledWith("partida_teste", player);
+    expect(liveRoom.subscribeActivity).toHaveBeenCalledWith("partida_teste", player, listener, onError, onStatus);
+    expect(liveRoom.voteCategory).toHaveBeenCalledWith("partida_teste", player, "Ciência");
+    expect(liveRoom.sendReaction).toHaveBeenCalledWith("partida_teste", player, "👏");
+    expect(liveRoom.sendChat).toHaveBeenCalledWith("partida_teste", player, "oi");
+  });
+
+  it("delegates roster, start, and tiebreaker mutations to the authenticated room service", async () => {
+    const manifest = {
+      schemaVersion: "1.0.0", matchId: "partida_teste", matchType: "individual",
+      title: "Teste", createdBy: player.playerId, createdAtIso: "2026-12-06T12:00:00.000Z",
+      roster: [player], rounds: [], snapshotHash: "hash", status: "open", syncWindowMs: 120000,
+      tiebreakerRoundId: "round_02", tiebreakerActive: false
+    } as never;
+    const snapshot = { schemaVersion: "1.0.0", matchId: "partida_teste", rounds: [] } as never;
+    const participant = {
+      schemaVersion: "1.0.0", ...player, avatarId: "lume",
+      createdAt: "2026-12-06T12:00:00.000Z", updatedAt: "2026-12-06T12:00:00.000Z"
+    } as never;
+    const liveRoom = {
+      loadActivity: vi.fn(async () => ({ votes: [], messages: [], reactions: [], onlinePlayers: [] })),
+      subscribeActivity: vi.fn(() => () => undefined),
+      voteCategory: vi.fn(async () => undefined),
+      sendReaction: vi.fn(async () => undefined),
+      sendChat: vi.fn(async () => ({ id: "m1", ...player, text: "oi", createdAtIso: new Date().toISOString() })),
+      publishResult: vi.fn(async () => undefined),
+      syncResult: vi.fn(async () => undefined),
+      retryConnection: vi.fn(),
+      joinMatch: vi.fn(async () => manifest),
+      startMatch: vi.fn(async () => manifest),
+      activateTiebreaker: vi.fn(async () => manifest)
+    };
+    const sync = new SyncManager(new MemoryStorageDriver(), liveRoom);
+
+    await sync.joinMatch(manifest, participant);
+    await sync.startMatch(manifest, snapshot, [player], "2026-12-06T12:00:03.000Z");
+    await sync.activateTiebreaker(manifest);
+
+    expect(liveRoom.joinMatch).toHaveBeenCalledWith("partida_teste", {
+      playerId: player.playerId, displayName: player.displayName, avatarId: "lume"
+    });
+    expect(liveRoom.startMatch).toHaveBeenCalledWith(
+      "partida_teste", player.playerId, [], snapshot, "2026-12-06T12:00:03.000Z"
+    );
+    expect(liveRoom.activateTiebreaker).toHaveBeenCalledWith("partida_teste", player.playerId);
+  });
+
   it("assina os arquivos descendentes da pasta da partida", () => {
     let publish!: (files: Awaited<ReturnType<MemoryStorageDriver["listDescendants"]>>) => void;
     const driver = Object.assign(new MemoryStorageDriver(), {

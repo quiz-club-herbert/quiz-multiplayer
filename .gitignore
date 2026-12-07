@@ -3,3 +3,5 @@ dist/
 drive-sim/
 *.log
 .env
+/workers/firebase-admin-api/.wrangler/
+/workers/firebase-admin-api/.deploy-preview/

@@ -274,16 +274,23 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
   unsubscribeResults = app.sync.subscribeResults?.(matchId, () => { void manuallyRefresh(); }, () => {
     statusCard.append(el("p", { class: "muted" }, ["A ligação ao placar foi interrompida. Usa Atualizar para tentar novamente."]));
   }) ?? null;
-  unsubscribeMatch = app.sync.subscribeMatchFiles?.(matchId, (files) => {
-    const manifestFile = files.find((file) => file.path.endsWith("/partida.json"));
-    if (!manifestFile) return;
-    try {
-      const next = JSON.parse(manifestFile.content) as typeof manifest;
-      if (next.matchId !== manifest.matchId) return;
-      manifest = next;
-      if (next.tiebreakerActive) void enterTiebreakerIfNeeded(next);
-    } catch { /* ignore malformed manifest updates */ }
-  }, () => undefined) ?? null;
+  const acceptManifest = (next: typeof manifest) => {
+    if (next.matchId !== manifest.matchId) return;
+    manifest = next;
+    if (next.tiebreakerActive) void enterTiebreakerIfNeeded(next);
+  };
+  if (app.sync.subscribeMatchManifest) {
+    unsubscribeMatch = app.sync.subscribeMatchManifest(matchId, acceptManifest, () => undefined);
+  } else {
+    unsubscribeMatch = app.sync.subscribeMatchFiles?.(matchId, (files) => {
+      const manifestFile = files.find((file) => file.path === `partidas/${manifest.matchId}/partida.json`);
+      if (!manifestFile) return;
+      try {
+        const next = JSON.parse(manifestFile.content) as typeof manifest;
+        if (next.matchId === manifest.matchId) acceptManifest(next);
+      } catch { /* ignore malformed manifest updates */ }
+    }, () => undefined) ?? null;
+  }
   if (manifest.tiebreakerActive) void enterTiebreakerIfNeeded(manifest);
   if (!provisional || manifest.syncWindowMs <= 0 || unsubscribeResults) return;
 

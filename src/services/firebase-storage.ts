@@ -108,6 +108,14 @@ function pathMetadata(path: string) {
   return { name, parentPath, ancestors };
 }
 
+function logicalPathFromDocumentId(id: string): string | null {
+  try {
+    const path = decodeURIComponent(id);
+    normalizedPath(path);
+    return documentId(path) === id ? path : null;
+  } catch { return null; }
+}
+
 function asError(error: unknown): Error {
   const value = error as { code?: string; message?: string } | null;
   if (value?.code === "resource-exhausted" || value?.code === "quota-exceeded") {
@@ -127,19 +135,17 @@ function asError(error: unknown): Error {
 
 function storedFile(record: FirestoreRecord): StoredFile | null {
   const data = record.data;
-  if (typeof data.path !== "string" || typeof data.content !== "string" ||
-      typeof data.name !== "string" || typeof data.parentPath !== "string" ||
-      typeof data.modifiedTime !== "string") return null;
+  const path = logicalPathFromDocumentId(record.id);
+  if (!path || typeof data.content !== "string" || typeof data.modifiedTime !== "string") return null;
+  const metadata = pathMetadata(path);
   return {
     id: record.id,
-    path: data.path,
-    name: data.name,
+    path,
+    name: metadata.name,
     content: data.content,
-    parentPath: data.parentPath,
+    parentPath: metadata.parentPath,
     modifiedTime: data.modifiedTime,
-    ancestors: Array.isArray(data.ancestors)
-      ? data.ancestors.filter((ancestor): ancestor is string => typeof ancestor === "string")
-      : getAncestorPaths(data.path)
+    ancestors: metadata.ancestors
   };
 }
 
@@ -285,6 +291,30 @@ export class FirebaseStorageDriver implements StorageDriver {
         FILES_COLLECTION,
         { field: "ancestors", operator: "array-contains", value: folder },
         (records) => listener(records.map(storedFile).filter((file): file is StoredFile => file !== null)),
+        (error) => onError?.(asError(error))
+      );
+    } catch (error) {
+      onError?.(asError(error));
+      return null;
+    }
+  }
+
+  subscribeFile(
+    path: string,
+    listener: (file: StoredFile | null) => void,
+    onError?: (error: Error) => void
+  ): (() => void) | null {
+    const safePath = normalizedPath(path);
+    const id = documentId(safePath);
+    try {
+      return this.firestore.listenQuery(
+        FILES_COLLECTION,
+        { field: "id", operator: "==", value: id },
+        (records) => {
+          const record = records.find((item) => item.id === id);
+          const file = record ? storedFile(record) : null;
+          listener(file?.path === safePath ? file : null);
+        },
         (error) => onError?.(asError(error))
       );
     } catch (error) {

@@ -63,7 +63,7 @@ export async function gameScreen(
         el("button", { class: "secondary-button", type: "submit" }, ["Enviar"])
       ]),
       chatList,
-      el("p", { class: "muted chat-footnote" }, ["Até 10 mensagens por pessoa nesta partida."])
+      el("p", { class: "muted chat-footnote" }, ["Sem teto por jogador · 240 caracteres · 1,2 s entre envios. Histórico recente disponível para reconexão."])
     ])
   ]);
   const connection = connectionIndicator(() => { void retryPendingSync(); });
@@ -91,9 +91,9 @@ export async function gameScreen(
 
   const timer = new TimerEngine(systemClockAdapter(), 15000);
   let revision = localResult ? localResult.revision : 0;
-  let uploading = false;
+  let latestLocalResult = localResult;
   let pendingUpload: ResultFile | null = null;
-  let latestResults: ResultFile[] = [];
+  let latestResults: ResultFile[] = localResult ? [localResult] : [];
   let retrying = false;
   let previousPositions = new Map<string, number>();
   let unsubscribeResults: (() => void) | null = null;
@@ -143,10 +143,23 @@ export async function gameScreen(
     previousPositions = currentPositions;
   }
 
+  function mergeResults(...groups: ResultFile[][]): ResultFile[] {
+    const byPlayer = new Map<string, ResultFile>();
+    for (const result of groups.flat()) {
+      const previous = byPlayer.get(result.playerId);
+      if (!previous || result.revision > previous.revision ||
+          (result.revision === previous.revision && result.updatedAtIso >= previous.updatedAtIso)) {
+        byPlayer.set(result.playerId, result);
+      }
+    }
+    return [...byPlayer.values()];
+  }
+
   function renderMatchActivity(next: MatchActivityState) {
     activity.votes = next.votes;
     activity.messages = next.messages;
     activity.reactions = next.reactions;
+    activity.liveResults = next.liveResults ?? activity.liveResults ?? [];
     chatList.replaceChildren(...next.messages.slice(-40).map((message) => el("article", {
       class: `chat-message${message.playerId === player.playerId ? " is-mine" : ""}`,
       "data-message-id": message.id
@@ -178,13 +191,14 @@ export async function gameScreen(
 
   async function refreshLiveData() {
     const [results, nextActivity] = await Promise.all([
-      app.sync.loadResults(manifest.matchId),
-      app.sync.loadMatchActivity(manifest.matchId)
+      app.sync.hasLiveRoom ? Promise.resolve([] as ResultFile[]) : app.sync.loadResults(manifest.matchId),
+      app.sync.loadMatchActivity(manifest.matchId, player)
     ]);
     if (!active) return;
-    renderScoreboard(results);
+    latestResults = mergeResults(latestResults, results, nextActivity.liveResults ?? []);
+    renderScoreboard(latestResults);
     renderMatchActivity(nextActivity);
-    connection.markConnected();
+    if (!app.sync.hasLiveRoom) connection.markConnected();
   }
 
   async function retryPendingSync() {
@@ -192,12 +206,13 @@ export async function gameScreen(
     retrying = true;
     connection.markReconnecting();
     try {
+      app.sync.retryLiveRoom(manifest.matchId, player);
       if (pendingUpload) {
         await app.sync.uploadResult(pendingUpload);
         pendingUpload = null;
       }
       await refreshLiveData();
-      connection.markConnected();
+      if (!app.sync.hasLiveRoom) connection.markConnected();
     } catch {
       connection.markError();
     } finally {
@@ -221,26 +236,36 @@ export async function gameScreen(
     );
   }
 
-  async function persistResult(status?: ResultFile["status"]) {
-    revision += 1;
-    const result = engine.buildResult(player!.playerId, revision);
+  async function persistResult(status?: ResultFile["status"], checkpoint = false) {
+    const result = engine.buildResult(player.playerId, revision + 1);
     if (status) result.status = status;
+    const changed = !latestLocalResult || latestLocalResult.currentRound !== result.currentRound ||
+      latestLocalResult.status !== result.status ||
+      JSON.stringify(latestLocalResult.answers) !== JSON.stringify(result.answers);
+    if (changed) revision += 1;
+    else result.revision = latestLocalResult?.revision ?? revision;
     await saveLocalResult(app.cache, result);
-    latestResults = [...latestResults.filter((item) => item.playerId !== result.playerId), result];
+    latestLocalResult = result;
+    latestResults = mergeResults(latestResults, [result]);
     renderScoreboard(latestResults);
-    // Fila: sobe quando possível; nunca bloqueia o cronômetro.
-    uploading = true;
+    if (changed && app.sync.hasLiveRoom) {
+      void app.sync.publishResult(manifest.matchId, player, result).catch(() => {
+        connection.markError();
+      });
+    }
+    // O fluxo por sala leva cada resposta pelo WebSocket. O Firebase recebe
+    // somente checkpoints de rodada e o resultado final.
+    if (!checkpoint && result.status !== "finished") return;
     pendingUpload = result;
     try {
       await app.sync.uploadResult(result);
       pendingUpload = null;
-      connection.markConnected();
+      if (!app.sync.hasLiveRoom) connection.markConnected();
     }
     catch {
       connection.markError();
       toast("Sem conexão: o resultado ficou guardado e será sincronizado ao regressar.");
     }
-    finally { uploading = false; }
   }
 
   async function sendReaction(emoji: QuickReaction) {
@@ -448,7 +473,7 @@ export async function gameScreen(
   async function showRoundSummary() {
     cancelAnimationFrame(rafId);
     timer.reset();
-    await persistResult();
+    await persistResult(undefined, true);
     const round = snapshot.rounds[engine.currentRoundIndex];
     questionCard.replaceChildren(
       el("div", {}, [
@@ -530,26 +555,51 @@ export async function gameScreen(
   }
 
   function acceptResults(results: ResultFile[]) {
-    latestResults = results;
-    renderScoreboard(results);
-    connection.markConnected();
+    latestResults = mergeResults(latestResults, results, latestLocalResult ? [latestLocalResult] : []);
+    renderScoreboard(latestResults);
+    if (!app.sync.hasLiveRoom) connection.markConnected();
   }
 
   function acceptActivity(next: MatchActivityState) {
+    if (next.liveResults?.length) {
+      latestResults = mergeResults(latestResults, next.liveResults, latestLocalResult ? [latestLocalResult] : []);
+      renderScoreboard(latestResults);
+    }
     renderMatchActivity(next);
     connection.markConnected();
   }
 
-  function handleLiveSyncError() {
+  function handleLiveSyncError(error?: Error) {
     connection.markError();
+    if (error?.message.startsWith("Acesso à sala recusado") || error?.name === "RoomCapacityError") {
+      toast(error.message);
+      return;
+    }
     void retryPendingSync();
   }
 
-  renderScoreboard([]);
+  renderScoreboard(latestResults);
   void refreshLiveData().catch(() => connection.markError());
-  unsubscribeResults = app.sync.subscribeResults(manifest.matchId, acceptResults, handleLiveSyncError);
-  unsubscribeActivity = app.sync.subscribeMatchActivity(manifest.matchId, acceptActivity, handleLiveSyncError);
-  if (!unsubscribeResults || !unsubscribeActivity) {
+  unsubscribeResults = app.sync.hasLiveRoom
+    ? null
+    : app.sync.subscribeResults(manifest.matchId, acceptResults, handleLiveSyncError);
+  unsubscribeActivity = app.sync.subscribeMatchActivity(
+    manifest.matchId,
+    acceptActivity,
+    handleLiveSyncError,
+    player,
+    (status) => {
+      if (status === "connected") {
+        connection.markConnected();
+        if (latestLocalResult) {
+          void app.sync.syncLiveResult(manifest.matchId, player, latestLocalResult).catch(() => connection.markError());
+        }
+      }
+      else if (status === "connecting" || status === "reconnecting") connection.markReconnecting();
+      else connection.markError();
+    }
+  );
+  if (!app.sync.hasLiveRoom && (!unsubscribeResults || !unsubscribeActivity)) {
     fallbackPoll = setInterval(() => {
       if (active && navigator.onLine && !document.hidden) void refreshLiveData().catch(() => connection.markError());
     }, 5000);

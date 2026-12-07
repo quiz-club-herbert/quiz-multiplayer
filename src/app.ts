@@ -2,6 +2,7 @@ import type { StorageDriver } from "./services/storage-driver.js";
 import { LocalSimDriver } from "./services/local-sim-driver.js";
 import type { FirebaseAuthService } from "./services/firebase-auth.js";
 import { FirebaseAdminApiClient } from "./services/firebase-admin-api.js";
+import { FirebaseLiveRoomClient } from "./services/live-room-client.js";
 import { readFirebaseConfig } from "./services/firebase-config.js";
 import { importQuestionPack } from "./services/question-pack-import.js";
 import { seedBundledQuestionPacks } from "./services/question-pack-seed.js";
@@ -12,7 +13,7 @@ import { Sfx } from "./audio/sfx.js";
 import { ParticleSystem, type Quality } from "./animations/particles.js";
 import type { PlayerFile } from "./types/index.js";
 import { buildCatalog, type Catalog } from "./repositories/questions.js";
-import { loadPlayer, savePlayer } from "./repositories/players.js";
+import { bindPlayerToUid, loadPlayer, savePlayer } from "./repositories/players.js";
 
 export interface AppSettings {
   quality: Quality;
@@ -24,6 +25,7 @@ export interface App {
   driver: StorageDriver;
   auth: FirebaseAuthService | null;
   adminApi: FirebaseAdminApiClient | null;
+  liveRoom: FirebaseLiveRoomClient | null;
   sync: SyncManager;
   cache: CacheManager;
   sfx: Sfx;
@@ -37,6 +39,7 @@ export interface App {
   /** Registra recursos da tela atual para liberar ao navegar para outra tela. */
   registerScreenCleanup(cleanup: () => void): void;
   setPlayer(p: PlayerFile | null): Promise<void>;
+  bindPlayerToAuthenticatedUser(): Promise<void>;
   importQuestionPack(fileName: string, content: string): Promise<void>;
   ensureBundledQuestionPacks(): Promise<void>;
   refreshCatalog(): Promise<Catalog>;
@@ -90,6 +93,7 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
   let driver: StorageDriver;
   let auth: FirebaseAuthService | null = null;
   let adminApi: FirebaseAdminApiClient | null = null;
+  let liveRoom: FirebaseLiveRoomClient | null = null;
   let mode: "firebase" | "local-sim";
 
   if (configResult.status === "ready") {
@@ -105,6 +109,10 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
     auth = firebaseAuth.createFirebaseAuth(firebaseApp, configResult.config.adminEmail);
     if (configResult.config.adminApiUrl) {
       adminApi = new FirebaseAdminApiClient(
+        configResult.config.adminApiUrl,
+        () => auth!.getIdToken()
+      );
+      liveRoom = new FirebaseLiveRoomClient(
         configResult.config.adminApiUrl,
         () => auth!.getIdToken()
       );
@@ -124,13 +132,13 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
     mode = "local-sim";
   }
 
-  const sync = new SyncManager(driver);
+  const sync = new SyncManager(driver, liveRoom ?? undefined);
   const player = await loadPlayer(cache);
   const screenCleanups = new Set<() => void>();
   let bundledSeedPromise: Promise<void> | null = null;
 
   const app: App = {
-    driver, auth, adminApi, sync, cache, sfx, particles, settings, player,
+    driver, auth, adminApi, liveRoom, sync, cache, sfx, particles, settings, player,
     catalog: null, mode,
     storageWarning: configResult.status === "partial" ? configResult.warning : undefined,
     async navigate(render) {
@@ -150,8 +158,15 @@ export async function createApp(canvas: HTMLCanvasElement): Promise<App> {
       screenCleanups.add(cleanup);
     },
     async setPlayer(p) {
-      app.player = p;
-      if (p) await savePlayer(cache, p);
+      const current = mode === "firebase" ? auth?.currentUser : null;
+      const bound = p && current ? bindPlayerToUid(p, current.uid) : p;
+      app.player = bound;
+      if (bound) await savePlayer(cache, bound);
+    },
+    async bindPlayerToAuthenticatedUser() {
+      const current = mode === "firebase" ? auth?.currentUser : null;
+      if (!current || !app.player) return;
+      await app.setPlayer(bindPlayerToUid(app.player, current.uid));
     },
     async importQuestionPack(fileName, content) {
       await importQuestionPack(driver, fileName, content);

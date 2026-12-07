@@ -45,6 +45,42 @@ service cloud.firestore {
         && !data.ancestors.hasAny(['perguntas']);
     }
 
+    function isMatchControlFile(fileId, data) {
+      return (
+          fileId.matches('^partidas%2F.*%2Fpartida%2Ejson$')
+          || fileId.matches('^partidas%2F.*%2Fperguntas_snapshot%2Ejson$')
+        )
+        && (
+          data.path.matches('^partidas/.+/partida\\.json$')
+          || data.path.matches('^partidas/.+/perguntas_snapshot\\.json$')
+        );
+    }
+
+    function isOwnMatchFile(data) {
+      let ownPlayerFile = 'jogador_' + request.auth.uid + '\\.json$';
+      return data.path.matches('^partidas/[^/]+/participantes/' + ownPlayerFile)
+        || data.path.matches('^partidas/[^/]+/resultados/' + ownPlayerFile)
+        || data.path.matches('^partidas/[^/]+/atividade/votos/' + ownPlayerFile)
+        || data.path.matches('^partidas/[^/]+/atividade/reacoes/' + ownPlayerFile)
+        || data.path.matches('^partidas/[^/]+/atividade/chat/' + ownPlayerFile);
+    }
+
+    function isMemberCreatableMatchFile(data) {
+      return (
+          data.path.matches('^partidas/partida_[A-Za-z0-9-]{1,80}/partida\\.json$')
+          || data.path.matches('^partidas/partida_[A-Za-z0-9-]{1,80}/perguntas_snapshot\\.json$')
+        )
+        || isOwnMatchFile(data);
+    }
+
+    function hasCanonicalManifest(matchId) {
+      let manifestId = 'partidas%2F' + matchId + '%2Fpartida%2Ejson';
+      let manifestPath = /databases/$(database)/documents/files/$(manifestId);
+      return existsAfter(manifestPath)
+        && getAfter(manifestPath).data.id == 'partidas%2F' + matchId + '%2Fpartida%2Ejson'
+        && getAfter(manifestPath).data.path == 'partidas/' + matchId + '/partida.json';
+    }
+
     match /members/{uid} {
       allow get: if isAdmin() || (
         request.auth != null
@@ -60,19 +96,36 @@ service cloud.firestore {
     match /files/{fileId} {
       allow read: if canPlay();
       allow create: if validFile(fileId)
-        && (isAdmin() || (isActiveMember() && isMemberMatchFile(fileId, request.resource.data)));
+        && (isAdmin() || (
+          isActiveMember()
+          && isMemberMatchFile(fileId, request.resource.data)
+          && isMemberCreatableMatchFile(request.resource.data)
+        ));
       allow update: if validFile(fileId)
         && (isAdmin() || (
           isActiveMember()
           && request.resource.data.path == resource.data.path
           && isMemberMatchFile(fileId, request.resource.data)
+          && !isMatchControlFile(fileId, request.resource.data)
+          && !isMatchControlFile(fileId, resource.data)
+          && isOwnMatchFile(request.resource.data)
+          && isOwnMatchFile(resource.data)
         ));
       allow delete: if false;
     }
 
     match /openMatches/{matchId} {
       allow read: if canPlay();
-      allow create, update: if canPlay()
+      allow create: if canPlay()
+        && request.resource.data.keys().hasOnly(['matchId', 'open', 'manifest', 'modifiedTime'])
+        && request.resource.data.keys().hasAll(['matchId', 'open', 'manifest', 'modifiedTime'])
+        && request.resource.data.matchId is string
+        && request.resource.data.matchId == matchId
+        && request.resource.data.open is bool
+        && request.resource.data.manifest is string
+        && request.resource.data.modifiedTime is string
+        && hasCanonicalManifest(matchId);
+      allow update: if isAdmin()
         && request.resource.data.keys().hasOnly(['matchId', 'open', 'manifest', 'modifiedTime'])
         && request.resource.data.keys().hasAll(['matchId', 'open', 'manifest', 'modifiedTime'])
         && request.resource.data.matchId is string

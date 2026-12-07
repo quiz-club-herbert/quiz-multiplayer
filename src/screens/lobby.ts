@@ -62,7 +62,10 @@ export async function lobbyScreen(
   let unsubscribeActivity: (() => void) | null = null;
 
   const title = el("h1", { class: "logo" }, [manifest.title]);
-  const connection = connectionIndicator(() => { void refreshRoom(); });
+  const connection = connectionIndicator(() => {
+    app.sync.retryLiveRoom(manifest.matchId, player);
+    void refreshRoom();
+  });
   const participantList = el("div", { class: "lobby-players", "aria-live": "polite" });
   const voteList = el("div", { class: "category-vote-grid" });
   const voteSummary = el("p", { class: "muted vote-summary", role: "status", "aria-live": "polite" });
@@ -125,14 +128,14 @@ export async function lobbyScreen(
         reactionFeed,
         el("div", { class: "section-heading lobby-chat-heading" }, [
           el("div", {}, [el("p", { class: "eyebrow" }, ["BATE-PAPO"]), el("h2", {}, ["Chat da sala"])]),
-          el("span", { class: "badge" }, ["Até 10 mensagens por pessoa"])
+          el("span", { class: "badge" }, ["Ao vivo · sem teto por jogador"])
         ]),
         el("form", { id: "match-chat-form", class: "match-chat-form" }, [
           chatInput,
           el("button", { class: "secondary-button", type: "submit" }, ["Enviar"])
         ]),
         chatList,
-        el("p", { class: "muted chat-footnote" }, ["Mensagens até 240 caracteres; só os participantes da partida podem ler."])
+        el("p", { class: "muted chat-footnote" }, ["Até 240 caracteres · intervalo antispam de 1,2 s · histórico recente para reconexão."])
       ])
     ])
   );
@@ -151,11 +154,14 @@ export async function lobbyScreen(
       const visibleReaction = reaction && Date.now() - Date.parse(reaction.createdAtIso) < 5000
         ? el("span", { class: "reaction-pop", "aria-label": `${reaction.displayName} reagiu ${reaction.emoji}` }, [reaction.emoji])
         : null;
+      const online = activity.onlinePlayers?.some((onlinePlayer) => onlinePlayer.playerId === member.playerId) ?? false;
       return el("article", { class: "lobby-player" }, [
         avatarImage(member.avatarId, "lobby-player-avatar"),
         el("div", { class: "lobby-player-copy" }, [
           el("strong", {}, [member.displayName]),
-          el("span", { class: "muted" }, [member.playerId === hostId ? "Anfitrião" : "Na sala"])
+          el("span", { class: "muted" }, [online
+            ? member.playerId === hostId ? "Anfitrião · online" : "Online"
+            : member.playerId === hostId ? "Anfitrião" : "Na sala"])
         ]),
         visibleReaction
       ]);
@@ -279,25 +285,6 @@ export async function lobbyScreen(
     }
   }
 
-  function participantsFromFiles(files: Awaited<ReturnType<App["sync"]["loadMatchFiles"]>>) {
-    const next = new Map(participants.map((member) => [member.playerId, member]));
-    for (const file of files) {
-      if (!file.path.includes("/participantes/")) continue;
-      try {
-        const value = JSON.parse(file.content) as Record<string, unknown>;
-        if (typeof value.playerId !== "string" || typeof value.displayName !== "string") continue;
-        next.set(value.playerId, {
-          playerId: value.playerId,
-          displayName: value.displayName,
-          ...(typeof value.avatarId === "string" ? { avatarId: value.avatarId } : {}),
-          ...(typeof value.team === "string" ? { team: value.team } : {})
-        });
-      } catch { /* malformed participant record is ignored */ }
-    }
-    participants = [...next.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
-    renderParticipants();
-  }
-
   function acceptActivity(next: MatchActivityState) {
     activity = next;
     renderActivity();
@@ -306,30 +293,28 @@ export async function lobbyScreen(
 
   async function refreshRoom() {
     try {
-      const [nextParticipants, nextActivity] = await Promise.all([
-        app.sync.loadParticipants(manifest.matchId, manifest.roster),
-        app.sync.loadMatchActivity(manifest.matchId)
-      ]);
+      const nextActivity = await app.sync.loadMatchActivity(manifest.matchId, player);
       if (!active) return;
-      participants = nextParticipants;
       activity = nextActivity;
       renderActivity();
-      connection.markConnected();
+      if (!app.sync.hasLiveRoom) connection.markConnected();
     } catch {
       if (active) connection.markError();
     }
   }
 
   function handleManifest(nextManifest: MatchManifest) {
+    if (nextManifest.matchId !== manifest.matchId) return;
     manifest = nextManifest;
+    participants = [...manifest.roster].sort((a, b) => a.displayName.localeCompare(b.displayName));
     title.textContent = manifest.title;
+    renderParticipants();
     if (manifest.status === "in_progress" && manifest.startsAtIso) beginSharedCountdown(manifest);
   }
 
   function handleRoomFiles(files: Awaited<ReturnType<App["sync"]["loadMatchFiles"]>>) {
     if (!active) return;
-    participantsFromFiles(files);
-    const manifestFile = files.find((file) => file.path.endsWith("/partida.json"));
+    const manifestFile = files.find((file) => file.path === `partidas/${manifest.matchId}/partida.json`);
     if (manifestFile) {
       try {
         const next = JSON.parse(manifestFile.content) as MatchManifest;
@@ -338,7 +323,7 @@ export async function lobbyScreen(
         }
       } catch { /* ignore malformed update and keep the last valid lobby state */ }
     }
-    connection.markConnected();
+    if (!app.sync.hasLiveRoom) connection.markConnected();
   }
 
   function beginSharedCountdown(startedManifest: MatchManifest) {
@@ -364,7 +349,7 @@ export async function lobbyScreen(
     startButton.disabled = true;
     hostStatus.textContent = "A preparar perguntas e participantes…";
     try {
-      const roster = await app.sync.loadParticipants(manifest.matchId, manifest.roster);
+      const roster = manifest.roster;
       const tally = categoryTally();
       const maxVotes = Math.max(0, ...tally.values());
       const winner = categories
@@ -391,8 +376,9 @@ export async function lobbyScreen(
     }
   }
 
-  function refreshFromListenerError() {
+  function refreshFromListenerError(error?: Error) {
     connection.markError();
+    if (error?.message.startsWith("Acesso à sala recusado") || error?.name === "RoomCapacityError") toast(error.message);
     void refreshRoom();
   }
 
@@ -407,16 +393,30 @@ export async function lobbyScreen(
   });
 
   try {
-    participants = await app.sync.loadParticipants(manifest.matchId, manifest.roster);
-    activity = await app.sync.loadMatchActivity(manifest.matchId);
+    participants = [...manifest.roster].sort((a, b) => a.displayName.localeCompare(b.displayName));
+    activity = await app.sync.loadMatchActivity(manifest.matchId, player);
   } catch (error) {
     connection.markError();
     toast(`A sala abriu sem carregar as últimas atualizações: ${(error as Error).message}`);
   }
   renderActivity();
 
-  unsubscribeRoom = app.sync.subscribeMatchFiles(manifest.matchId, handleRoomFiles, refreshFromListenerError);
-  unsubscribeActivity = app.sync.subscribeMatchActivity(manifest.matchId, acceptActivity, refreshFromListenerError);
+  if (app.sync.subscribeMatchManifest) {
+    unsubscribeRoom = app.sync.subscribeMatchManifest(manifest.matchId, handleManifest, refreshFromListenerError);
+  } else {
+    unsubscribeRoom = app.sync.subscribeMatchFiles(manifest.matchId, handleRoomFiles, refreshFromListenerError);
+  }
+  unsubscribeActivity = app.sync.subscribeMatchActivity(
+    manifest.matchId,
+    acceptActivity,
+    refreshFromListenerError,
+    player,
+    (status) => {
+      if (status === "connected") connection.markConnected();
+      else if (status === "connecting" || status === "reconnecting") connection.markReconnecting();
+      else connection.markError();
+    }
+  );
   if (!unsubscribeRoom || !unsubscribeActivity) {
     pollTimer = setInterval(() => { if (!document.hidden) void refreshRoom(); }, FALLBACK_REFRESH_MS);
   }

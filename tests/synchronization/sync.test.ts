@@ -140,6 +140,31 @@ describe("protocolo descentralizado via StorageDriver", () => {
     expect(sync.subscribeOpenMatches(vi.fn())).toBeNull();
   });
 
+  it("subscribes to only the canonical match manifest and rejects mismatched updates", () => {
+    const manifest = createManifest({
+      matchId: "partida_manifest-watch", matchType: "individual", title: "Sala",
+      createdBy: "j1", roster: makeRoster(), rounds: makeRounds(), snapshotHash: "deadbeef"
+    });
+    let publish!: (file: { path: string; content: string } | null) => void;
+    const subscribeFile = vi.fn((_path: string, listener: typeof publish) => {
+      publish = listener;
+      return () => undefined;
+    });
+    const driver = Object.assign(new MemoryStorageDriver(), { subscribeFile });
+    const sync = new SyncManager(driver);
+    const listener = vi.fn();
+
+    sync.subscribeMatchManifest(manifest.matchId, listener);
+    publish({ path: `partidas/${manifest.matchId}/partida.json`, content: JSON.stringify(manifest) });
+    publish({ path: `partidas/${manifest.matchId}/partida.json`, content: JSON.stringify({ ...manifest, matchId: "partida_outra" }) });
+    publish({ path: "partidas/partida_manifest-watch/resultados/j1.json", content: JSON.stringify(manifest) });
+    publish(null);
+
+    expect(subscribeFile).toHaveBeenCalledWith(`partidas/${manifest.matchId}/partida.json`, expect.any(Function), undefined);
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenCalledWith(manifest);
+  });
+
   it("reports synchronous realtime setup failures and returns null", () => {
     const setupError = { message: "listener setup failed", code: "unavailable" };
     const drive = Object.assign(new MemoryStorageDriver(), {
@@ -272,7 +297,7 @@ describe("protocolo descentralizado via StorageDriver", () => {
     const drive = new MemoryStorageDriver();
     const sync = new SyncManager(drive);
     const r1 = {
-      schemaVersion: "1.0.0" as const, matchId: "partida_x", playerId: "j1",
+      schemaVersion: "1.0.0" as const, matchId: "partida_x", playerId: "jogador_ana",
       revision: 1, currentRound: 1, status: "playing" as const,
       answers: [], updatedAtIso: "2026-01-01T00:00:00.000Z"
     };
@@ -281,6 +306,17 @@ describe("protocolo descentralizado via StorageDriver", () => {
     const results = await sync.loadResults("partida_x");
     expect(results.length).toBe(1);
     expect(results[0].revision).toBe(1);
+  });
+
+  it("ignora resultados cujo jogador não corresponde ao arquivo de origem", async () => {
+    const drive = new MemoryStorageDriver();
+    const sync = new SyncManager(drive);
+    await drive.writeFile("partidas/partida_x/resultados/jogador_ana.json", JSON.stringify({
+      schemaVersion: "1.0.0", matchId: "partida_x", playerId: "jogador_bia",
+      revision: 1, currentRound: 1, status: "finished", answers: [], updatedAtIso: "2026-01-01T00:00:00.000Z"
+    }));
+
+    await expect(sync.loadResults("partida_x")).resolves.toEqual([]);
   });
 
   it("catálogo isola pacotes inválidos e detecta conflitos de packId", async () => {

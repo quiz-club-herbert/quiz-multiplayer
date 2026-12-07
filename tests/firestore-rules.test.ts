@@ -7,7 +7,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 
 const emulatorAvailable = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 const suite = emulatorAvailable ? describe : describe.skip;
@@ -120,13 +120,95 @@ suite("Firestore member rules", () => {
     await assertSucceeds(setDoc(doc(db, "files", docId(matchPath)), fileRecord(matchPath)));
   });
 
-  it("allows an active member to update a file that already belongs to a match", async () => {
-    await seedMemberAndFile(matchPath);
+  it("allows a member to create the initial snapshot once while blocking later edits", async () => {
+    await seedMember();
     const db = memberDb();
-    const matchRef = doc(db, "files", docId(matchPath));
+    const snapshotPath = "partidas/partida_demo/perguntas_snapshot.json";
+    const snapshotRef = doc(db, "files", docId(snapshotPath));
 
-    await assertSucceeds(updateDoc(matchRef, {
-      content: "{\"status\":\"in_progress\"}",
+    await assertSucceeds(setDoc(snapshotRef, fileRecord(snapshotPath)));
+    await assertFails(updateDoc(snapshotRef, { content: "snapshot adulterado" }));
+  });
+
+  it("allows an active member to update a file that already belongs to a match", async () => {
+    const participantPath = `partidas/partida_demo/participantes/jogador_${memberUid}.json`;
+    await seedMemberAndFile(participantPath);
+    const db = memberDb();
+    const participantRef = doc(db, "files", docId(participantPath));
+
+    await assertSucceeds(updateDoc(participantRef, {
+      content: "{\"playerId\":\"jogador_member-ana\"}",
+      modifiedTime: "2026-12-06T00:01:00.000Z"
+    }));
+  });
+
+  it("allows an active member to create and update only their own result file", async () => {
+    await seedMember();
+    const db = memberDb();
+    const ownResultPath = `partidas/partida_demo/resultados/jogador_${memberUid}.json`;
+    const ownResultRef = doc(db, "files", docId(ownResultPath));
+
+    await assertSucceeds(setDoc(ownResultRef, fileRecord(ownResultPath)));
+    await assertSucceeds(updateDoc(ownResultRef, {
+      content: "{\"playerId\":\"jogador_member-ana\"}",
+      modifiedTime: "2026-12-06T00:01:00.000Z"
+    }));
+  });
+
+  it("does not let a member create or change another player's result", async () => {
+    await seedMember();
+    const otherResultPath = "partidas/partida_demo/resultados/jogador_outro.json";
+    const db = memberDb();
+    const otherResultRef = doc(db, "files", docId(otherResultPath));
+
+    await assertFails(setDoc(otherResultRef, fileRecord(otherResultPath)));
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "files", docId(otherResultPath)), fileRecord(otherResultPath));
+    });
+    await assertFails(updateDoc(otherResultRef, { content: "resultado adulterado" }));
+  });
+
+  it("does not let a member change a match manifest or question snapshot", async () => {
+    await seedMemberAndFile(matchPath);
+    const snapshotPath = "partidas/partida_demo/perguntas_snapshot.json";
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "files", docId(snapshotPath)), fileRecord(snapshotPath));
+    });
+    const db = memberDb();
+
+    await assertFails(updateDoc(doc(db, "files", docId(matchPath)), {
+      content: JSON.stringify({ matchId: "partida_demo", status: "in_progress", roster: [
+        { playerId: `jogador_${memberUid}`, displayName: "Ana" }
+      ] })
+    }));
+    await assertFails(updateDoc(doc(db, "files", docId(snapshotPath)), {
+      content: "snapshot adulterado"
+    }));
+  });
+
+  it("does not let a member change the open-match index after creation", async () => {
+    await seedMember();
+    const db = memberDb();
+    const indexRef = doc(db, "openMatches", "partida_demo");
+    await assertFails(setDoc(indexRef, {
+      matchId: "partida_demo",
+      open: true,
+      manifest: "{}",
+      modifiedTime: "2026-12-06T00:00:00.000Z"
+    }));
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "files", docId(matchPath)), fileRecord(matchPath));
+    batch.set(indexRef, {
+      matchId: "partida_demo",
+      open: true,
+      manifest: "{}",
+      modifiedTime: "2026-12-06T00:00:00.000Z"
+    });
+    await assertSucceeds(batch.commit());
+
+    await assertFails(updateDoc(indexRef, {
+      open: false,
       modifiedTime: "2026-12-06T00:01:00.000Z"
     }));
   });

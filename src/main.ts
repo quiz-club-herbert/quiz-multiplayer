@@ -49,6 +49,7 @@ function renderFirebaseLogin(root: HTMLElement, app: App, initialStatus = "") {
         await app.auth!.signOut();
         throw new Error("Esta conta ainda não foi convidada. Pede ao administrador para criar o teu acesso.");
       }
+      await app.bindPlayerToAuthenticatedUser();
       status.textContent = "A preparar a sala...";
       try { await app.ensureBundledQuestionPacks(); }
       catch (error) {
@@ -117,6 +118,7 @@ async function bootstrap() {
   if (app.mode === "firebase" && app.auth) {
     if (app.auth.currentUser) {
       if (await app.auth.isCurrentUserAllowed()) {
+        await app.bindPlayerToAuthenticatedUser();
         try { await app.ensureBundledQuestionPacks(); }
         catch (error) {
           app.storageWarning = `Firebase ligado, mas não foi possível preparar os pacotes de exemplo: ${(error as Error).message}`;

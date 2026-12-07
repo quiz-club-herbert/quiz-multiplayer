@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryCache } from "../../src/services/cache-manager.js";
 import { gameScreen } from "../../src/screens/game.js";
 import type { App } from "../../src/app.js";
-import type { MatchManifest, ResultFile, Snapshot } from "../../src/types/index.js";
+import type { MatchActivityState, MatchManifest, ResultFile, Snapshot } from "../../src/types/index.js";
 
 const manifest: MatchManifest = {
   schemaVersion: "1.0.0", matchId: "partida_jogo", matchType: "individual",
@@ -36,14 +36,18 @@ const snapshot: Snapshot = {
 };
 
 function makeApp() {
-  const callbacks: { results?: (results: ResultFile[]) => void; activity?: (activity: { votes: never[]; messages: never[]; reactions: never[] }) => void } = {};
+  const callbacks: { results?: (results: ResultFile[]) => void; activity?: (activity: MatchActivityState) => void } = {};
   const cleanups: (() => void)[] = [];
   const sync = {
     uploadResult: vi.fn(async () => undefined),
+    publishResult: vi.fn(async () => undefined),
+    syncLiveResult: vi.fn(async () => undefined),
+    retryLiveRoom: vi.fn(),
+    hasLiveRoom: false,
     loadResults: vi.fn(async () => []),
-    loadMatchActivity: vi.fn(async () => ({ votes: [], messages: [], reactions: [] })),
+    loadMatchActivity: vi.fn(async () => ({ votes: [], messages: [], reactions: [], liveResults: [] })),
     subscribeResults: vi.fn((_id, listener) => { callbacks.results = listener; return () => undefined; }),
-    subscribeMatchActivity: vi.fn((_id, listener) => { callbacks.activity = listener; listener({ votes: [], messages: [], reactions: [] }); return () => undefined; }),
+    subscribeMatchActivity: vi.fn((_id, listener) => { callbacks.activity = listener; listener({ votes: [], messages: [], reactions: [], liveResults: [] }); return () => undefined; }),
     sendChat: vi.fn(async (_id, player, text) => ({ id: "msg_1", playerId: player.playerId, displayName: player.displayName, text, createdAtIso: "2026-12-06T12:00:00.000Z" })),
     sendReaction: vi.fn(async () => undefined),
     consolidate: vi.fn(async () => ({ ranking: [], teams: [], provisional: true, pendingPlayers: ["jogador_bia"] }))
@@ -92,12 +96,14 @@ describe("tela de jogo ao vivo", () => {
     expect(root.querySelector(".feedback-banner.bad")?.textContent).toMatch(/resposta certa|quase/i);
     expect(root.querySelector(".explanation")?.textContent).toContain("esta é a explicação");
     expect(root.querySelector('[data-value="a"]')?.classList.contains("correct")).toBe(true);
+    expect(sync.uploadResult).not.toHaveBeenCalled();
+    root.querySelector<HTMLButtonElement>(".next-question-button")!.click();
     await vi.waitFor(() => expect(sync.uploadResult).toHaveBeenCalledOnce());
 
     const anaResult: ResultFile = {
-      schemaVersion: "1.0.0", matchId: "partida_jogo", playerId: "jogador_ana", revision: 1,
+      schemaVersion: "1.0.0", matchId: "partida_jogo", playerId: "jogador_ana", revision: 2,
       currentRound: 1, status: "playing", answers: [{ questionInstanceId: "round_01_q001", questionId: "q1", status: "answered", selectedOptionId: "a", responseTimeMs: 500 }],
-      updatedAtIso: "2026-12-06T12:00:01.000Z"
+      updatedAtIso: "9999-12-31T23:59:59.999Z"
     };
     const biaResult: ResultFile = {
       schemaVersion: "1.0.0", matchId: "partida_jogo", playerId: "jogador_bia", revision: 1,
@@ -128,6 +134,31 @@ describe("tela de jogo ao vivo", () => {
     await vi.waitFor(() => {
       expect(root.querySelector('.live-ranking-row[data-player-id="jogador_ana"] .live-rank-points')?.textContent).toBe("1");
     });
+  });
+
+  it("uses the room result stream live and checkpoints Firebase once at the round boundary", async () => {
+    const { app, callbacks, sync } = makeApp();
+    sync.hasLiveRoom = true;
+    const root = document.createElement("main");
+
+    await gameScreen(root, app, manifest, snapshot);
+    expect(sync.subscribeResults).not.toHaveBeenCalled();
+    root.querySelector<HTMLButtonElement>('[data-value="a"]')!.click();
+    await vi.waitFor(() => expect(sync.publishResult).toHaveBeenCalledOnce());
+    expect(sync.uploadResult).not.toHaveBeenCalled();
+
+    const biaResult: ResultFile = {
+      schemaVersion: "1.0.0", matchId: manifest.matchId, playerId: "jogador_bia", revision: 1,
+      currentRound: 1, status: "playing", answers: [{
+        questionInstanceId: "round_01_q001", questionId: "q1", status: "answered",
+        selectedOptionId: "b", responseTimeMs: 600
+      }], updatedAtIso: "2026-12-06T12:00:01.000Z"
+    };
+    callbacks.activity?.({ votes: [], messages: [], reactions: [], liveResults: [biaResult] });
+    expect(root.querySelector('.live-ranking-row[data-player-id="jogador_bia"]')).not.toBeNull();
+
+    root.querySelector<HTMLButtonElement>(".next-question-button")!.click();
+    await vi.waitFor(() => expect(sync.uploadResult).toHaveBeenCalledOnce());
   });
 
   it("remove automaticamente uma reação visual após cinco segundos", async () => {

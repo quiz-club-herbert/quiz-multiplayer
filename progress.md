@@ -2,6 +2,11 @@ Original prompt: Build Quiz Club 2.0 with attractive animated UI and avatars, ma
 
 ## Progress
 
+- 2026-12-07 release: deployed `quiz-club-auth-admin` with SQLite Durable Object `QuizRoom`; Cloudflare confirmed the binding and returned the Worker URL. Revoked the 7-day, Workers-Scripts-only deploy token immediately afterward. No billing permission, card, or paid trial was used.
+- Published the current `firestore.rules` from the Firebase Console. The Console confirmed propagation; these rules add canonical-manifest validation, restrict player writes to their own match files, and keep membership admin-managed.
+- Re-ran the unit suite (176 passed, 12 skipped), production build, and question-pack validation (2/2). Worker type-check and a Wrangler dry-run from the Worker directory passed. The local Firestore emulator check could not run because this machine has Java 17; GitHub Actions provisions Java 21 and will rerun it before Pages deployment.
+- Pages has not yet been rebuilt from the live-room branch at this point; push to `main` and verify the GitHub Actions workflow before calling the release complete.
+
 - Published GitHub Pages and the Firebase Admin Worker on the free Cloudflare Workers plan. Firebase remains on Spark ($0/month); Workers observability logs are disabled.
 - Enabled Firebase Google and email/password providers; verified the default Firestore database and published member-only rules in the Firebase console.
 - Reloading the published site showed the Firebase member-login screen. Google admin sign-in succeeded and the app reached the Firebase dashboard.
@@ -33,3 +38,24 @@ Original prompt: Build Quiz Club 2.0 with attractive animated UI and avatars, ma
 - Local Firestore emulator rules tests could not start because this machine has Java 17 and current Firebase Tools requires Java 21. GitHub Actions already provisions Java 21 and runs rules tests; the workflow now runs both the complete LocalSim game smoke and the configured Firebase login smoke before deployment.
 - Published commit `6184258`; GitHub Actions run `47699723082` passed every check, including the Firestore emulator rules, both browser smoke flows, and GitHub Pages deploy. Confirmed the live page and its lobby/game/results assets return HTTP 200 and contain the new voting, tiebreaker, and rematch UI.
 - No paid services or billing settings were added or changed.
+
+## Salas ao vivo gratuitas — 2026-12-06
+
+- Nova solicitação: usar a melhor arquitetura realmente gratuita para grupos pequenos e testar antes de publicar.
+- Mantidos Firebase Auth/Firestore para autenticação, roster, perguntas e resultados. As salas transitórias usam um Durable Object SQLite por partida no Worker existente; não foi habilitado billing, cartão, teste pago nem logs persistentes.
+- O Worker agora valida token Firebase, membro ativo, UID canônico `jogador_<uid>` e roster antes de emitir ticket de 30 segundos, de uso único e limitado à origem do site.
+- O `QuizRoom` mantém WebSocket hibernável, chat/votos/reações/presença, confirmação do servidor, chat de 240 caracteres e antispam de 1,2 s. Remove o teto de dez mensagens enviadas e limita o histórico a 100 mensagens; apaga estado e tickets depois de 24 horas sem clientes conectados.
+- O frontend renova tickets e reconecta com backoff, mantém o indicador ligado ao estado do socket, vincula perfil ao UID autenticado e mostra presença no lobby. Simulador e persistência de partidas/resultados continuam separados do transporte social.
+- A suíte de testes passou; o build Vite e a validação de perguntas passaram; o fluxo Playwright local completou lobby, chat, votos, reações, feedback, ranking e revanche sem erros de console nem overflow em mobile.
+- O emulador de regras Firestore não rodou porque esta máquina tem Java 17 e Firebase Tools exige Java 21. A Durable Object abriu pelo Wrangler local; o dry-run mostrou o binding SQLite `QuizRoom`; testes diretos cobriram autorização, tickets de uso único, estado compartilhado e reconexão.
+- Histórico: no momento daquela verificação (2026-12-06), a nova implementação ainda não estava no site; isso foi resolvido pelo deploy do Worker em 2026-12-07. O Pages ainda aguarda o push e o workflow descritos acima.
+
+## Otimização e verificação final — 2026-12-06
+
+- O placar recebe respostas recentes pelo WebSocket. O Firestore guarda checkpoints ao final de cada rodada e o resultado final; a sincronização repõe respostas do cache depois de uma reconexão.
+- Renovação da autorização de sala ocorre a cada três minutos; o lease do Worker vence em cinco minutos. Chat, voto e reação têm antispam por jogador.
+- Lobby e resultados agora observam apenas o documento canônico `partida.json`. O roster vem do manifesto; o lobby deixou de reler todos os arquivos de participantes durante atualizações.
+- `npm test`: 176 passaram, 12 ignorados. `npm run test:rules`: 12 passaram no emulador Firestore. `npm run build`, validação dos dois pacotes, smoke da tela de login e type-check do Worker passaram.
+- O primeiro teste de regras revelou uma interpolação inválida no caminho do manifesto; ela foi corrigida e a suíte do emulador passou depois. O build emite aviso de chunk JavaScript acima de 500 kB, sem falhar.
+- Wrangler dry-run inclui o Durable Object SQLite `QuizRoom` e reportou 120.94 KiB (27.64 KiB gzip). O CLI não está autenticado e não houve publicação das novas versões; o site online continua na versão anterior.
+- Não foi configurada faturação nem feito upgrade. A implementação e verificações locais não consomem recursos de plano pago.

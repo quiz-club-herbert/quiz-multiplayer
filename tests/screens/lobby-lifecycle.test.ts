@@ -25,9 +25,11 @@ const snapshot: Snapshot = {
 
 function makeApp(playerId = "jogador_ana") {
   const cleanups: (() => void)[] = [];
+  let publishManifest: ((next: MatchManifest) => void) | null = null;
   const sync = {
     loadParticipants: vi.fn(async () => manifest.roster),
     loadMatchActivity: vi.fn(async () => ({ votes: [], messages: [], reactions: [] })),
+    subscribeMatchManifest: vi.fn((_id, listener) => { publishManifest = listener; listener(manifest); return () => undefined; }),
     subscribeMatchFiles: vi.fn(() => () => undefined),
     subscribeMatchActivity: vi.fn((_id, listener) => { listener({ votes: [], messages: [], reactions: [] }); return () => undefined; }),
     voteCategory: vi.fn(async () => undefined),
@@ -50,7 +52,7 @@ function makeApp(playerId = "jogador_ana") {
     navigate: vi.fn(),
     registerScreenCleanup: vi.fn((cleanup: () => void) => cleanups.push(cleanup))
   } as unknown as App;
-  return { app, cleanups, sync };
+  return { app, cleanups, sync, publishManifest: (next: MatchManifest) => publishManifest?.(next) };
 }
 
 afterEach(() => {
@@ -68,6 +70,9 @@ describe("lobby da partida", () => {
 
     expect(root.textContent).toContain("Votação da categoria");
     expect(root.querySelector("#start-match")).not.toBeNull();
+    expect(sync.subscribeMatchManifest).toHaveBeenCalledWith("partida_lobby", expect.any(Function), expect.any(Function));
+    expect(sync.loadParticipants).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("Ana");
     root.querySelector<HTMLButtonElement>('[data-category="ciencia"]')!.click();
     expect(sync.voteCategory).toHaveBeenCalledWith("partida_lobby", expect.objectContaining({ playerId: "jogador_ana" }), "ciencia");
     root.querySelector<HTMLButtonElement>('[data-reaction="👏"]')!.click();
@@ -85,5 +90,19 @@ describe("lobby da partida", () => {
 
     expect(root.querySelector("#start-match")).toBeNull();
     expect(root.textContent).toContain("A aguardar o anfitrião");
+  });
+
+  it("atualiza participantes diretamente pelo manifesto compartilhado", async () => {
+    const { app, publishManifest } = makeApp("jogador_bia");
+    const root = document.createElement("main");
+
+    await lobbyScreen(root, app, manifest, snapshot);
+    publishManifest({ ...manifest, roster: [
+      ...manifest.roster,
+      { playerId: "jogador_bia", displayName: "Bia", avatarId: "kiwi" }
+    ] });
+
+    expect(root.querySelector("#lobby-player-count")?.textContent).toBe("2 jogadores");
+    expect(root.textContent).toContain("Bia");
   });
 });

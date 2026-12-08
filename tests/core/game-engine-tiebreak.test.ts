@@ -81,4 +81,30 @@ describe("rodada de desempate opcional", () => {
     expect(engine.currentRound?.roundId).toBe("round_02");
     expect(engine.currentQuestion?.questionInstanceId).toBe("round_02_q01");
   });
+
+  it("retoma na rodada publicada mesmo se o resultado local ainda aponta a anterior", () => {
+    const base = manifest(false);
+    const roundTwo = { ...base.rounds[1]!, roundId: "round_02", mode: "normal" as const };
+    const tiebreaker = { ...base.rounds[1]!, roundId: "round_03" };
+    const nextManifest: MatchManifest = {
+      ...base, rounds: [base.rounds[0]!, roundTwo, tiebreaker],
+      tiebreakerRoundId: "round_03", activeRoundIndex: 1
+    };
+    const roundTwoSnapshot = { ...snapshot.rounds[1]!, roundId: "round_02", mode: "normal" as const,
+      questions: [question("round_02_q01")] };
+    const tieSnapshot = { ...snapshot.rounds[1]!, roundId: "round_03",
+      questions: [question("round_03_q01")] };
+    const nextSnapshot: Snapshot = { ...snapshot, rounds: [snapshot.rounds[0]!, roundTwoSnapshot, tieSnapshot] };
+    const engine = new GameEngine(nextManifest, nextSnapshot);
+    engine.restoreFromResult({
+      schemaVersion: "1.0.0", matchId: "partida_teste", playerId: "jogador_ana",
+      revision: 3, currentRound: 1, status: "playing",
+      answers: [{ questionInstanceId: "round_01_q01", questionId: "round_01_q01", status: "answered",
+        selectedOptionId: "a", responseTimeMs: 500 }],
+      updatedAtIso: "2026-12-06T12:00:00.000Z"
+    });
+
+    expect(engine.currentRoundIndex).toBe(1);
+    expect(engine.currentQuestion?.questionInstanceId).toBe("round_02_q01");
+  });
 });

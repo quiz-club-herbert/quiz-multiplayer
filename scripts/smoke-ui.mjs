@@ -153,6 +153,15 @@ await step("abrir tela de partidas", async () => {
 });
 
 await step("publicar partida de teste", async () => {
+  const quantities = page.locator('.round-builder-card input[type="number"][max="200"]');
+  if (await quantities.count() !== 2) throw new Error("a partida de teste deve ter duas rodadas normais");
+  await quantities.evaluateAll((inputs) => inputs.forEach((input) => {
+    input.value = "1";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }));
+  if (!/Total: 2 rodada\(s\), 2 perguntas/.test(await page.locator(".match-form-card").innerText())) {
+    throw new Error("a configuração reduzida para o teste não foi aplicada");
+  }
   await page.click("text=Publicar partida");
   await page.waitForSelector("text=Votação da categoria", { timeout: 8000 });
   await page.waitForSelector("#start-match", { timeout: 8000 });
@@ -209,6 +218,14 @@ await step("responder via teclado e ver feedback", async () => {
 await step("avançar até ao ranking final", async () => {
   for (let i = 0; i < 28; i++) {
     if (await page.getByText("Pontuação oficial").count()) break;
+    const categoryChoices = page.locator(".round-vote-choice");
+    if (await categoryChoices.count()) {
+      if (await categoryChoices.count() !== 3) throw new Error("a votação deve oferecer três categorias");
+      await captureResponsive("round-vote");
+      await categoryChoices.first().click();
+      await page.waitForSelector(".question-card", { timeout: 8000 });
+      continue;
+    }
     const next = page.locator(".next-question-button");
     if (await next.isVisible().catch(() => false)) {
       await next.click();
@@ -222,6 +239,16 @@ await step("avançar até ao ranking final", async () => {
       continue;
     }
     await page.waitForTimeout(200);
+  }
+  if (!(await page.getByText("Pontuação oficial").count())) {
+    const state = await page.evaluate(() => ({
+      heading: document.querySelector("main h1")?.textContent,
+      body: document.querySelector("main")?.innerText.slice(0, 1800),
+      question: document.querySelector(".question-card")?.textContent?.slice(0, 300),
+      phase: document.querySelector("[data-phase]")?.getAttribute("data-phase"),
+      activeRound: document.querySelector(".round-label")?.textContent
+    }));
+    throw new Error(`não chegou ao ranking; estado final: ${JSON.stringify(state)}`);
   }
   await page.waitForSelector("text=Pontuação oficial", { timeout: 15000 });
 });

@@ -171,6 +171,20 @@
       "type": "integer",
       "minimum": 5000,
       "maximum": 600000
+    },
+    "startsAtIso": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "activeRoundIndex": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tiebreakerRoundId": {
+      "type": "string"
+    },
+    "tiebreakerActive": {
+      "type": "boolean"
     }
   }
 }

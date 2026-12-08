@@ -25,6 +25,14 @@ function makeRoster() {
 }
 
 describe("protocolo descentralizado via StorageDriver", () => {
+  it("retorna ausência de tempo de servidor sem sala ao vivo", async () => {
+    const sync = new SyncManager(new MemoryStorageDriver());
+
+    await expect(sync.markQuestionReady(
+      "partida_local", { playerId: "j1", displayName: "Jogador" }, "round_01_q001"
+    )).resolves.toBeNull();
+  });
+
   it("streams only unique open manifests and exposes listener cleanup/errors", () => {
     const open = createManifest({
       matchId: "partida_aberta", matchType: "individual", title: "Aberta",

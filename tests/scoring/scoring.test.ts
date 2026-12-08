@@ -29,55 +29,98 @@ function makeSnapshot(): Snapshot {
 
 function result(playerId: string, opts: {
   status?: "answered" | "timeout" | "invalidated";
-  selectedOptionId?: string; ms?: number; round?: number;
+  selectedOptionId?: string; ms?: number; round?: number; responseOrder?: number;
 }): ResultFile {
+  const answer = {
+    questionInstanceId: "round_01_q001", questionId: "q1",
+    status: opts.status ?? "answered" as const,
+    selectedOptionId: opts.selectedOptionId ?? null,
+    responseTimeMs: opts.ms ?? null
+  } as any;
+  if (opts.responseOrder != null) answer.responseOrder = opts.responseOrder;
   return {
     schemaVersion: "1.0.0", matchId: "partida_teste", playerId,
     revision: 1, currentRound: opts.round ?? 1, status: "finished",
-    answers: [{
-      questionInstanceId: "round_01_q001", questionId: "q1",
-      status: opts.status ?? "answered",
-      selectedOptionId: opts.selectedOptionId ?? null,
-      responseTimeMs: opts.ms ?? null
-    }],
+    answers: [answer],
     updatedAtIso: new Date().toISOString()
   };
 }
 
 const roster = ["pedro", "herbert", "joao", "mariana", "carlos"].map((playerId) => ({ playerId }));
 
-describe("regra de pontuação por velocidade (seção 10)", () => {
-  it("Herbert vence: Pedro erra rápido, João/Mariana/Carlos acertam mais lentos", () => {
+describe("pontuação por ordem de resposta", () => {
+  it("dá 10, 8, 6 e 4 pontos pela ordem da sala, sem usar o tempo local", () => {
     const snap = makeSnapshot();
     const sq = snap.rounds[0].questions[0];
     const results = [
-      result("pedro", { selectedOptionId: "a", ms: 980 }),        // erra
-      result("herbert", { selectedOptionId: "b", ms: 1240 }),     // acerta, mais rápido correto
-      result("joao", { selectedOptionId: "b", ms: 1580 }),
-      result("mariana", { selectedOptionId: "b", ms: 1920 }),
-      result("carlos", { selectedOptionId: "b", ms: 2150 })
+      result("pedro", { selectedOptionId: "a", ms: 1, responseOrder: 1 }), // erro não consome lugar
+      result("herbert", { selectedOptionId: "b", ms: 15000, responseOrder: 2 }),
+      result("joao", { selectedOptionId: "b", ms: 50, responseOrder: 3 }),
+      result("mariana", { selectedOptionId: "b", ms: 20, responseOrder: 4 }),
+      result("carlos", { selectedOptionId: "b", ms: 10, responseOrder: 5 })
     ];
     const outcome = computeQuestionOutcome("round_01_q001", sq, results, 15000);
-    expect(outcome.correctPlayerIds).toEqual(["herbert"]);
-    expect(outcome.fastestMs).toBe(1240);
+    expect(outcome.correctPlayerIds).toEqual(["herbert", "joao", "mariana", "carlos"]);
+    expect(outcome.pointsByPlayer).toEqual({ herbert: 10, joao: 8, mariana: 6, carlos: 4 });
 
     const ranking = computeRanking({
       snapshot: snap, results, roster, maxRoundReached: 1
     });
     const pts = Object.fromEntries(ranking.map((r) => [r.playerId, r.points]));
-    expect(pts).toEqual({ herbert: 1, pedro: 0, joao: 0, mariana: 0, carlos: 0 });
+    expect(pts).toEqual({ herbert: 11, pedro: 0, joao: 8, mariana: 6, carlos: 4 });
+    expect(ranking.find((entry) => entry.playerId === "herbert")?.roundWins).toBe(1);
   });
 
-  it("empate exato em ms dá +1 para cada empatado", () => {
+  it("empate na ordem da sala compartilha a pontuação do lugar", () => {
     const snap = makeSnapshot();
     const sq = snap.rounds[0].questions[0];
     const results = [
-      result("a1", { selectedOptionId: "b", ms: 1000 }),
-      result("a2", { selectedOptionId: "b", ms: 1000 }),
-      result("a3", { selectedOptionId: "b", ms: 1001 })
+      result("a1", { selectedOptionId: "b", ms: 5000, responseOrder: 1 }),
+      result("a2", { selectedOptionId: "b", ms: 1, responseOrder: 1 }),
+      result("a3", { selectedOptionId: "b", ms: 0, responseOrder: 2 })
     ];
     const outcome = computeQuestionOutcome("round_01_q001", sq, results, 15000);
-    expect(outcome.correctPlayerIds.sort()).toEqual(["a1", "a2"]);
+    expect(outcome.correctPlayerIds.slice(0, 2).sort()).toEqual(["a1", "a2"]);
+    expect(outcome.pointsByPlayer).toEqual({ a1: 10, a2: 10, a3: 6 });
+    const ranking = computeRanking({
+      snapshot: snap, results, roster: [{ playerId: "a1" }, { playerId: "a2" }, { playerId: "a3" }], maxRoundReached: 1
+    });
+    expect(Object.fromEntries(ranking.map((entry) => [entry.playerId, entry.points])))
+      .toEqual({ a1: 11, a2: 11, a3: 6 });
+  });
+
+  it("resultados antigos sem ordem compartilham o primeiro lugar", () => {
+    const snap = makeSnapshot();
+    const results = [
+      result("a1", { selectedOptionId: "b", ms: 9000 }),
+      result("a2", { selectedOptionId: "b", ms: 2 })
+    ];
+    const outcome = computeQuestionOutcome("round_01_q001", snap.rounds[0].questions[0], results, 15000);
+    expect(outcome.pointsByPlayer).toEqual({ a1: 10, a2: 10 });
+  });
+
+  it("não dá vantagem de primeiro lugar a uma resposta sem ordem quando há respostas ordenadas", () => {
+    const snap = makeSnapshot();
+    const results = [
+      result("sala-primeiro", { selectedOptionId: "b", ms: 5000, responseOrder: 1 }),
+      result("ordem-pendente", { selectedOptionId: "b", ms: 1 })
+    ];
+    const outcome = computeQuestionOutcome("round_01_q001", snap.rounds[0].questions[0], results, 15000);
+    expect(outcome.pointsByPlayer).toEqual({ "sala-primeiro": 10, "ordem-pendente": 8 });
+  });
+
+  it("não usa milissegundos para desempatar o ranking geral", () => {
+    const snap = makeSnapshot();
+    const results = [
+      result("a1", { selectedOptionId: "b", ms: 1, responseOrder: 1 }),
+      result("a2", { selectedOptionId: "b", ms: 15000, responseOrder: 1 })
+    ];
+    const ranking = computeRanking({
+      snapshot: snap, results, roster: [{ playerId: "a1" }, { playerId: "a2" }], maxRoundReached: 1
+    });
+    expect(ranking.map(({ position }) => position)).toEqual([1, 1]);
+    expect(ranking[0].points).toBe(11);
+    expect(ranking[1].points).toBe(11);
   });
 
   it("resposta incorreta, timeout e invalidada não pontuam", () => {
@@ -123,10 +166,9 @@ describe("regra de pontuação por velocidade (seção 10)", () => {
       snapshot: snap, results, roster: [{ playerId: "herbert" }], maxRoundReached: 1
     });
     expect(ranking.length).toBe(1);
-    // herbert não vence porque o único correto dentro do roster respondeu em 2000ms,
-    // mas o invasor (descartado) não conta:
+    // O invasor não entra na ordem nem no placar; o único correto do roster ganha a rodada.
     expect(ranking[0].playerId).toBe("herbert");
-    expect(ranking[0].points).toBe(1); // único correto aceito no roster
+    expect(ranking[0].points).toBe(11); // 10 pontos do acerto + 1 ponto completo da rodada
   });
 
   it("true_false usa selectedAnswer", () => {
@@ -143,6 +185,6 @@ describe("regra de pontuação por velocidade (seção 10)", () => {
     const ranking = computeRanking({
       snapshot: snap, results: [res], roster: [{ playerId: "vf_ok" }], maxRoundReached: 1
     });
-    expect(ranking[0].points).toBe(1);
+    expect(ranking[0].points).toBe(11);
   });
 });

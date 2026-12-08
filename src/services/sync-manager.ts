@@ -1,11 +1,13 @@
 import type {
   CategoryVote, MatchChatMessage, MatchManifest, MatchParticipant, MatchReaction,
-  MatchActivityState, QuickReaction, ResultFile, Snapshot, RankedEntry, TeamStanding, PlayerFile
+  MatchActivityState, QuickReaction, ResultFile, Snapshot, RankedEntry, TeamStanding, PlayerFile,
+  PowerUseEvent, GlobalLeaderboardEntry, LiveAnswerAcknowledgement
 } from "../types/index.js";
 import type { StorageDriver, StoredFile } from "./storage-driver.js";
 import type { RoomConnectionStatus } from "./live-room-client.js";
 import { computeRanking } from "../core/ranking-engine.js";
 import { snapshotHash } from "../core/question-engine.js";
+import { computeGlobalLeaderboard, type LeaderboardMatch } from "../core/global-leaderboard.js";
 
 function asError(error: unknown): Error {
   if (error instanceof Error) return error;
@@ -49,15 +51,29 @@ export interface LiveRoomTransport {
     onError?: (error: Error) => void,
     onStatus?: (status: RoomConnectionStatus) => void
   ): () => void;
-  voteCategory(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, categoryId: string): Promise<void>;
+  voteCategory(
+    matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, categoryId: string,
+    roundIndex?: number, options?: { id: string; label: string; packIds: string[] }[]
+  ): Promise<void>;
   sendReaction(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, emoji: QuickReaction): Promise<void>;
+  markQuestionReady?(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, questionInstanceId: string): Promise<number | null>;
+  sendPowerUse(
+    matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, questionInstanceId: string
+  ): Promise<string>;
   sendChat(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, text: string): Promise<MatchChatMessage>;
-  publishResult(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, result: ResultFile): Promise<void>;
+  publishResult(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, result: ResultFile): Promise<LiveAnswerAcknowledgement>;
   syncResult(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">, result: ResultFile): Promise<void>;
+  finalizeMatch?(
+    matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">
+  ): Promise<{ ready: boolean; results: ResultFile[] }>;
   retryConnection(matchId: string, player: Pick<MatchParticipant, "playerId" | "displayName">): void;
   joinMatch(matchId: string, participant: MatchParticipant): Promise<MatchManifest>;
   startMatch(
     matchId: string, playerId: string, rounds: MatchManifest["rounds"], snapshot: Snapshot, startsAtIso: string
+  ): Promise<MatchManifest>;
+  advanceRound(
+    matchId: string, playerId: string, rounds: MatchManifest["rounds"], snapshot: Snapshot,
+    activeRoundIndex: number, startsAtIso: string
   ): Promise<MatchManifest>;
   activateTiebreaker(matchId: string, playerId: string): Promise<MatchManifest>;
 }
@@ -71,6 +87,7 @@ export interface LiveRoomTransport {
  */
 export class SyncManager {
   private lastChatSentAt = new Map<string, number>();
+  private globalLeaderboardCache: { expiresAt: number; entries: GlobalLeaderboardEntry[] } | null = null;
 
   constructor(private drive: StorageDriver, private liveRoom?: LiveRoomTransport) {}
 
@@ -117,7 +134,7 @@ export class SyncManager {
     if (!hasOnlyKeys(manifest, [
       "schemaVersion", "matchId", "matchType", "title", "createdBy", "createdAtIso",
       "roster", "rounds", "snapshotHash", "status", "syncWindowMs", "startsAtIso",
-      "tiebreakerRoundId", "tiebreakerActive"
+      "activeRoundIndex", "tiebreakerRoundId", "tiebreakerActive", "resultsFinalized"
     ]) ||
         manifest.schemaVersion !== "1.0.0" ||
         typeof manifest.matchId !== "string" || !/^partida_[a-zA-Z0-9-]+$/.test(manifest.matchId) ||
@@ -133,10 +150,13 @@ export class SyncManager {
         typeof manifest.syncWindowMs !== "number" || !Number.isInteger(manifest.syncWindowMs) ||
         manifest.syncWindowMs < 5000 || manifest.syncWindowMs > 600000 ||
         (manifest.startsAtIso !== undefined && !isDateTimeString(manifest.startsAtIso)) ||
+        (manifest.activeRoundIndex !== undefined && (!Number.isInteger(manifest.activeRoundIndex) ||
+          Number(manifest.activeRoundIndex) < 0 || Number(manifest.activeRoundIndex) >= manifest.rounds.length)) ||
         (manifest.tiebreakerRoundId !== undefined &&
           (typeof manifest.tiebreakerRoundId !== "string" ||
            !manifest.rounds.some((round) => (round as { roundId?: unknown }).roundId === manifest.tiebreakerRoundId))) ||
-        (manifest.tiebreakerActive !== undefined && typeof manifest.tiebreakerActive !== "boolean")) return false;
+        (manifest.tiebreakerActive !== undefined && typeof manifest.tiebreakerActive !== "boolean") ||
+        (manifest.resultsFinalized !== undefined && typeof manifest.resultsFinalized !== "boolean")) return false;
 
     return manifest.roster.every((member: unknown) => {
       if (!member || typeof member !== "object" || Array.isArray(member)) return false;
@@ -303,6 +323,7 @@ export class SyncManager {
       snapshotHash: snapshotHash(snapshot),
       status: "in_progress",
       startsAtIso,
+      activeRoundIndex: 0,
       tiebreakerActive: false
     };
     // The snapshot lands before the manifest publishes its hash and start time.
@@ -315,6 +336,37 @@ export class SyncManager {
       JSON.stringify(started, null, 2)
     );
     return started;
+  }
+
+  async advanceRound(
+    manifest: MatchManifest,
+    rounds: MatchManifest["rounds"],
+    snapshot: Snapshot,
+    activeRoundIndex: number,
+    startsAtIso: string
+  ): Promise<MatchManifest> {
+    this.requireFirebaseRoomControl();
+    const expectedIndex = (manifest.activeRoundIndex ?? 0) + 1;
+    if (manifest.status !== "in_progress" || activeRoundIndex !== expectedIndex ||
+        activeRoundIndex >= rounds.length || snapshot.matchId !== manifest.matchId ||
+        snapshot.rounds.length !== rounds.length || !isDateTimeString(startsAtIso)) {
+      throw new Error("Não é possível publicar esta próxima rodada.");
+    }
+    if (this.liveRoom) {
+      return this.liveRoom.advanceRound(
+        manifest.matchId, manifest.createdBy, rounds, snapshot, activeRoundIndex, startsAtIso
+      );
+    }
+    const updated: MatchManifest = {
+      ...manifest, rounds, activeRoundIndex, startsAtIso, snapshotHash: snapshotHash(snapshot)
+    };
+    await this.drive.writeFile(
+      `${this.matchPath(updated.matchId)}/perguntas_snapshot.json`, JSON.stringify(snapshot, null, 2)
+    );
+    await this.drive.writeFile(
+      `${this.matchPath(updated.matchId)}/partida.json`, JSON.stringify(updated, null, 2)
+    );
+    return updated;
   }
 
   async activateTiebreaker(manifest: MatchManifest): Promise<MatchManifest> {
@@ -338,15 +390,19 @@ export class SyncManager {
     const votes = new Map<string, CategoryVote>();
     const messages = new Map<string, MatchChatMessage>();
     const reactions = new Map<string, MatchReaction>();
+    const powerUses = new Map<string, PowerUseEvent>();
     for (const file of files) {
       const value = this.parseJsonObject(file.content);
       if (!value) continue;
       if (file.path.includes("/atividade/votos/")) {
         if (typeof value.playerId === "string" && typeof value.displayName === "string" &&
             typeof value.categoryId === "string" && typeof value.updatedAtIso === "string") {
-          votes.set(value.playerId, {
+          const roundIndex = Number.isInteger(value.roundIndex) ? Number(value.roundIndex) : undefined;
+          votes.set(`${value.playerId}:${roundIndex ?? "lobby"}`, {
             playerId: value.playerId, displayName: value.displayName,
-            categoryId: value.categoryId, updatedAtIso: value.updatedAtIso
+            categoryId: value.categoryId,
+            ...(roundIndex === undefined ? {} : { roundIndex }),
+            updatedAtIso: value.updatedAtIso
           });
         }
       } else if (file.path.includes("/atividade/reacoes/")) {
@@ -371,12 +427,25 @@ export class SyncManager {
             createdAtIso: message.createdAtIso
           });
         }
+      } else if (file.path.includes("/atividade/poderes/")) {
+        const events = Array.isArray(value.events) ? value.events : [value];
+        for (const entry of events) {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+          const event = entry as Record<string, unknown>;
+          if (typeof event.playerId !== "string" || typeof event.displayName !== "string" ||
+              typeof event.questionInstanceId !== "string" || typeof event.createdAtIso !== "string") continue;
+          powerUses.set(`${event.playerId}:${event.questionInstanceId}`, {
+            playerId: event.playerId, displayName: event.displayName,
+            questionInstanceId: event.questionInstanceId, createdAtIso: event.createdAtIso
+          });
+        }
       }
     }
     return {
       votes: [...votes.values()].sort((a, b) => a.playerId.localeCompare(b.playerId)),
       messages: [...messages.values()].sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso)).slice(-40),
-      reactions: [...reactions.values()].sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso))
+      reactions: [...reactions.values()].sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso)),
+      powerUses: [...powerUses.values()].sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso)).slice(-50)
     };
   }
 
@@ -399,8 +468,8 @@ export class SyncManager {
     matchId: string,
     player: Pick<MatchParticipant, "playerId" | "displayName">,
     result: ResultFile
-  ): Promise<void> {
-    return this.liveRoom?.publishResult(matchId, player, result) ?? Promise.resolve();
+  ): Promise<LiveAnswerAcknowledgement | null> {
+    return this.liveRoom?.publishResult(matchId, player, result) ?? Promise.resolve(null);
   }
 
   syncLiveResult(
@@ -466,13 +535,24 @@ export class SyncManager {
   async voteCategory(
     matchId: string,
     player: Pick<MatchParticipant, "playerId" | "displayName">,
-    categoryId: string
+    categoryId: string,
+    roundIndex?: number,
+    options?: { id: string; label: string; packIds: string[] }[]
   ): Promise<void> {
     if (!categoryId.trim() || categoryId.length > 80) throw new Error("Categoria inválida.");
-    if (this.liveRoom) return this.liveRoom.voteCategory(matchId, player, categoryId);
-    const vote: CategoryVote = { ...player, categoryId, updatedAtIso: new Date().toISOString() };
+    if (roundIndex !== undefined && (!Number.isInteger(roundIndex) || roundIndex < 1 || roundIndex > 100)) {
+      throw new Error("Rodada de votação inválida.");
+    }
+    if (this.liveRoom) {
+      return roundIndex === undefined
+        ? this.liveRoom.voteCategory(matchId, player, categoryId)
+        : this.liveRoom.voteCategory(matchId, player, categoryId, roundIndex, options);
+    }
+    const vote: CategoryVote = {
+      ...player, categoryId, ...(roundIndex === undefined ? {} : { roundIndex }), updatedAtIso: new Date().toISOString()
+    };
     await this.drive.writeFile(
-      `${this.matchPath(matchId)}/atividade/votos/${this.pathSegment(player.playerId)}.json`,
+      `${this.matchPath(matchId)}/atividade/votos/${this.pathSegment(player.playerId)}${roundIndex === undefined ? "" : `_r${roundIndex}`}.json`,
       JSON.stringify(vote)
     );
   }
@@ -489,6 +569,36 @@ export class SyncManager {
       `${this.matchPath(matchId)}/atividade/reacoes/${this.pathSegment(player.playerId)}.json`,
       JSON.stringify(reaction)
     );
+  }
+
+  async sendPowerUse(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    questionInstanceId: string
+  ): Promise<string | null> {
+    if (!/^[A-Za-z0-9_-]{1,160}$/.test(questionInstanceId)) throw new Error("Pergunta inválida para usar o poder.");
+    if (this.liveRoom) return this.liveRoom.sendPowerUse(matchId, player, questionInstanceId);
+    const event: PowerUseEvent = { ...player, questionInstanceId, createdAtIso: new Date().toISOString() };
+    const path = `${this.matchPath(matchId)}/atividade/poderes/${this.pathSegment(player.playerId)}.json`;
+    const existing = this.parseJsonObject(await this.drive.readFile(path) ?? "");
+    const events = Array.isArray(existing?.events) ? existing.events.filter((entry) =>
+      !!entry && typeof entry === "object" && !Array.isArray(entry)
+    ) as PowerUseEvent[] : [];
+    if (!events.some((entry) => entry.questionInstanceId === questionInstanceId)) events.push(event);
+    await this.drive.writeFile(
+      path,
+      JSON.stringify({ playerId: player.playerId, events: events.slice(-50) })
+    );
+    return null;
+  }
+
+  markQuestionReady(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    questionInstanceId: string
+  ): Promise<number | null> {
+    if (!/^[A-Za-z0-9_-]{1,160}$/.test(questionInstanceId)) throw new Error("Pergunta inválida.");
+    return this.liveRoom?.markQuestionReady?.(matchId, player, questionInstanceId) ?? Promise.resolve(null);
   }
 
   async sendChat(
@@ -617,6 +727,7 @@ export class SyncManager {
   // ---- Resultados ----
 
   async uploadResult(result: ResultFile): Promise<void> {
+    if (this.drive.kind === "firebase" && this.liveRoom) return;
     const existing = await this.drive.readFile(
       `${this.matchPath(result.matchId)}/resultados/jogador_${result.playerId.replace(/^jogador_/, "")}.json`
     );
@@ -624,6 +735,10 @@ export class SyncManager {
     if (existing) {
       const prev = JSON.parse(existing) as ResultFile;
       if (prev.revision >= revision && prev.updatedAtIso >= result.updatedAtIso &&
+          prev.status === result.status && prev.currentRound === result.currentRound &&
+          prev.powerCharges === result.powerCharges &&
+          JSON.stringify(prev.powerAwardedRounds ?? []) === JSON.stringify(result.powerAwardedRounds ?? []) &&
+          JSON.stringify(prev.usedPowerQuestionIds ?? []) === JSON.stringify(result.usedPowerQuestionIds ?? []) &&
           JSON.stringify(prev.answers) === JSON.stringify(result.answers)) {
         return; // operacao repetida com mesmos dados nao duplica pontos
       }
@@ -634,6 +749,7 @@ export class SyncManager {
       `${this.matchPath(result.matchId)}/resultados/jogador_${result.playerId.replace(/^jogador_/, "")}.json`,
       JSON.stringify(toWrite, null, 2)
     );
+    this.globalLeaderboardCache = null;
   }
 
   async loadResults(matchId: string): Promise<ResultFile[]> {
@@ -644,6 +760,52 @@ export class SyncManager {
       if (result) results.push(result);
     }
     return results;
+  }
+
+  async loadGlobalLeaderboard(): Promise<GlobalLeaderboardEntry[]> {
+    if (this.globalLeaderboardCache && this.globalLeaderboardCache.expiresAt > Date.now()) {
+      return structuredClone(this.globalLeaderboardCache.entries);
+    }
+    const files = this.drive.listDescendants
+      ? await this.drive.listDescendants("partidas")
+      : await this.drive.list("partidas");
+    const groups = new Map<string, {
+      manifest?: MatchManifest;
+      snapshot?: Snapshot;
+      results: ResultFile[];
+    }>();
+    const groupFor = (matchId: string) => {
+      const current = groups.get(matchId) ?? { results: [] };
+      groups.set(matchId, current);
+      return current;
+    };
+    for (const file of files) {
+      const segments = file.path.split("/");
+      if (segments.length < 3 || segments[0] !== "partidas" || !/^partida_[A-Za-z0-9-]{1,80}$/.test(segments[1]!)) continue;
+      const matchId = segments[1]!;
+      const group = groupFor(matchId);
+      if (file.path === `${this.matchPath(matchId)}/partida.json`) {
+        try {
+          const manifest = JSON.parse(file.content) as MatchManifest;
+          if (manifest.matchId === matchId && Array.isArray(manifest.roster) && Array.isArray(manifest.rounds)) group.manifest = manifest;
+        } catch { /* ignore damaged legacy file */ }
+      } else if (file.path === `${this.matchPath(matchId)}/perguntas_snapshot.json`) {
+        try {
+          const snapshot = JSON.parse(file.content) as Snapshot;
+          if (snapshot.matchId === matchId && Array.isArray(snapshot.rounds)) group.snapshot = snapshot;
+        } catch { /* ignore damaged legacy file */ }
+      } else if (segments[2] === "resultados") {
+        const result = this.parseResultFile(file, matchId);
+        if (result) group.results.push(result);
+      }
+    }
+    const matches: LeaderboardMatch[] = [...groups.values()].flatMap((group) => {
+      if (!group.manifest || !group.snapshot || snapshotHash(group.snapshot) !== group.manifest.snapshotHash) return [];
+      return [{ manifest: group.manifest, snapshot: group.snapshot, results: group.results }];
+    });
+    const entries = computeGlobalLeaderboard(matches);
+    this.globalLeaderboardCache = { expiresAt: Date.now() + 60_000, entries };
+    return structuredClone(entries);
   }
 
   private parseResultFile(file: StoredFile, matchId: string): ResultFile | null {
@@ -665,9 +827,19 @@ export class SyncManager {
   /** Consolidates the result files currently available for the frozen roster. */
   async consolidate(
     manifest: MatchManifest,
-    snapshot: Snapshot
+    snapshot: Snapshot,
+    player?: Pick<MatchParticipant, "playerId" | "displayName">
   ): Promise<{ ranking: RankedEntry[]; teams: TeamStanding[]; provisional: boolean; pendingPlayers: string[] }> {
-    const results = await this.loadResults(manifest.matchId);
+    let results: ResultFile[];
+    if (this.liveRoom?.finalizeMatch && player) {
+      const finalized = await this.liveRoom.finalizeMatch(manifest.matchId, player);
+      results = finalized.results;
+      if (finalized.ready) this.globalLeaderboardCache = null;
+    } else if (this.liveRoom && this.drive.kind === "firebase") {
+      throw new Error("Entra no teu perfil para consultar o placar oficial.");
+    } else {
+      results = await this.loadResults(manifest.matchId);
+    }
 
     const finishedIds = new Set(
       results.filter((r) => r.status === "finished").map((r) => r.playerId)

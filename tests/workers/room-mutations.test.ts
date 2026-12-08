@@ -170,6 +170,48 @@ describe("Worker-authorized room mutations", () => {
     expect(commit.writes[0]).toMatchObject({ currentDocument: { updateTime: "2026-12-06T12:00:00.000002Z" } });
     expect(commit.writes[1]).toMatchObject({ currentDocument: { updateTime: "2026-12-06T12:00:00.000001Z" } });
     expect(commit.writes[2].update.name).toContain("/openMatches/");
+
+    const retried = await services.mutateRoom("firebase-token", "partida_abc123", {
+      type: "start", playerId: "jogador_guest-uid", rounds: [], snapshot,
+      startsAtIso: "2026-12-06T12:00:03.000Z"
+    }, env);
+    expect(retried).toEqual(started);
+    expect(writes).toHaveLength(1);
+  });
+
+  it("writes completed server results through Admin and marks the manifest finalized", async () => {
+    const snapshot = {
+      schemaVersion: "1.0.0", matchId: "partida_abc123",
+      rounds: [{ roundId: "round_01", mode: "normal", timeLimitMs: 15000, questions: [{
+        questionInstanceId: "round_01_q001", packId: "geral", packVersion: 1,
+        question: { id: "q1", type: "multiple_choice", difficulty: 1,
+          question: "Teste", options: [{ id: "a", text: "A" }, { id: "b", text: "B" }],
+          correctOptionId: "a", explanation: "A", lightningEligible: true, sources: [] }
+      }] }]
+    };
+    const roster = [
+      { playerId: "jogador_guest-uid", displayName: "Host" },
+      { playerId: "jogador_bia-uid", displayName: "Bia" }
+    ];
+    const makeFinalResult = (playerId: string, order: number) => ({
+      schemaVersion: "1.0.0", matchId: "partida_abc123", playerId, revision: 1,
+      currentRound: 1, status: "finished",
+      answers: [{ questionInstanceId: "round_01_q001", questionId: "q1", status: "answered",
+        selectedOptionId: "a", responseTimeMs: 250, responseOrder: order,
+        answeredAtIso: "2026-12-06T12:00:00.250Z" }],
+      updatedAtIso: "2026-12-06T12:00:00.250Z"
+    });
+    const { env, services, getManifest, writes } = makeMutationService("in_progress", {
+      createdBy: "jogador_guest-uid", roster, snapshot
+    });
+    const results = await services.persistFinalResults!("firebase-token", "partida_abc123", "jogador_guest-uid", [
+      makeFinalResult("jogador_guest-uid", 1), makeFinalResult("jogador_bia-uid", 2)
+    ] as never, env);
+
+    expect(results).toHaveLength(2);
+    expect(getManifest()).toMatchObject({ status: "in_progress", resultsFinalized: true });
+    expect(writes.length).toBeGreaterThanOrEqual(3);
+    expect(writes.some((write) => JSON.stringify(write.body).includes("resultados"))).toBe(true);
   });
 
   it("requires every player to finish before activating a real first-place tie-breaker", async () => {
@@ -198,7 +240,7 @@ describe("Worker-authorized room mutations", () => {
       { playerId: "jogador_guest-uid", displayName: "Host" },
       { playerId: "jogador_bia-uid", displayName: "Bia" }
     ];
-    const { env, services, getManifest } = makeMutationService("in_progress", {
+    const { env, services, getManifest, writes } = makeMutationService("in_progress", {
       createdBy: "jogador_guest-uid",
       roster,
       snapshot,
@@ -214,9 +256,16 @@ describe("Worker-authorized room mutations", () => {
 
     expect(updated).toMatchObject({ tiebreakerActive: true });
     expect(getManifest()).toMatchObject({ tiebreakerActive: true });
+    const writeCount = writes.length;
+    const retried = await services.mutateRoom("firebase-token", "partida_abc123", {
+      type: "tiebreaker", playerId: "jogador_guest-uid"
+    }, env);
+    expect(retried).toEqual(updated);
+    expect(getManifest()).toMatchObject({ tiebreakerActive: true });
+    expect(writes).toHaveLength(writeCount);
   });
 
-  it("rejects a tie-breaker until every roster member has a finished result", async () => {
+  it("does not use player-written Firestore results to decide tie-breaker eligibility", async () => {
     const snapshot = { schemaVersion: "1.0.0", matchId: "partida_abc123", rounds: [] };
     const { env, services, writes } = makeMutationService("in_progress", {
       createdBy: "jogador_guest-uid",
@@ -233,9 +282,10 @@ describe("Worker-authorized room mutations", () => {
       }
     });
 
-    await expect(services.mutateRoom("firebase-token", "partida_abc123", {
+    const updated = await services.mutateRoom("firebase-token", "partida_abc123", {
       type: "tiebreaker", playerId: "jogador_guest-uid"
-    }, env)).rejects.toMatchObject({ status: 409, code: "tiebreaker-unavailable" });
-    expect(writes).toHaveLength(0);
+    }, env);
+    expect(updated).toMatchObject({ tiebreakerActive: true, resultsFinalized: false });
+    expect(writes).toHaveLength(1);
   });
 });

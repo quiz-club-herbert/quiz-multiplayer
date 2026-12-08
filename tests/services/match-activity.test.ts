@@ -69,12 +69,14 @@ describe("atividade sincronizada da partida", () => {
       subscribeActivity: vi.fn(() => () => undefined),
       voteCategory: vi.fn(async () => undefined),
       sendReaction: vi.fn(async () => undefined),
+      sendPowerUse: vi.fn(async () => "b"),
       sendChat: vi.fn(async () => ({ id: "m1", ...player, text: "oi", createdAtIso: new Date().toISOString() })),
-      publishResult: vi.fn(async () => undefined),
+      publishResult: vi.fn(async () => ({ responseOrder: null, nextQuestionInMs: null })),
       syncResult: vi.fn(async () => undefined),
       retryConnection: vi.fn(),
       joinMatch: vi.fn(async () => ({ matchId: "partida_teste" } as never)),
       startMatch: vi.fn(async () => ({ matchId: "partida_teste" } as never)),
+      advanceRound: vi.fn(async () => ({ matchId: "partida_teste" } as never)),
       activateTiebreaker: vi.fn(async () => ({ matchId: "partida_teste" } as never))
     };
     const sync = new SyncManager(new MemoryStorageDriver(), liveRoom);
@@ -99,10 +101,20 @@ describe("atividade sincronizada da partida", () => {
     const manifest = {
       schemaVersion: "1.0.0", matchId: "partida_teste", matchType: "individual",
       title: "Teste", createdBy: player.playerId, createdAtIso: "2026-12-06T12:00:00.000Z",
-      roster: [player], rounds: [], snapshotHash: "hash", status: "open", syncWindowMs: 120000,
+      roster: [player], rounds: [], snapshotHash: "hash", status: "in_progress", syncWindowMs: 120000,
+      activeRoundIndex: 0,
       tiebreakerRoundId: "round_02", tiebreakerActive: false
     } as never;
     const snapshot = { schemaVersion: "1.0.0", matchId: "partida_teste", rounds: [] } as never;
+    const advanceRounds = [
+      { roundId: "round_01", theme: { packIds: ["p"] }, type: "mixed", mode: "normal", difficulty: "mixed", quantity: 1, timeLimitMs: 15000 },
+      { roundId: "round_02", theme: { packIds: ["p"] }, type: "mixed", mode: "normal", difficulty: "mixed", quantity: 1, timeLimitMs: 15000 }
+    ] as never;
+    const advanceSnapshot = {
+      schemaVersion: "1.0.0", matchId: "partida_teste",
+      rounds: [{ roundId: "round_01", mode: "normal", timeLimitMs: 15000, questions: [] },
+        { roundId: "round_02", mode: "normal", timeLimitMs: 15000, questions: [] }]
+    } as never;
     const participant = {
       schemaVersion: "1.0.0", ...player, avatarId: "lume",
       createdAt: "2026-12-06T12:00:00.000Z", updatedAt: "2026-12-06T12:00:00.000Z"
@@ -112,18 +124,21 @@ describe("atividade sincronizada da partida", () => {
       subscribeActivity: vi.fn(() => () => undefined),
       voteCategory: vi.fn(async () => undefined),
       sendReaction: vi.fn(async () => undefined),
+      sendPowerUse: vi.fn(async () => "b"),
       sendChat: vi.fn(async () => ({ id: "m1", ...player, text: "oi", createdAtIso: new Date().toISOString() })),
-      publishResult: vi.fn(async () => undefined),
+      publishResult: vi.fn(async () => ({ responseOrder: null, nextQuestionInMs: null })),
       syncResult: vi.fn(async () => undefined),
       retryConnection: vi.fn(),
       joinMatch: vi.fn(async () => manifest),
       startMatch: vi.fn(async () => manifest),
+      advanceRound: vi.fn(async () => manifest),
       activateTiebreaker: vi.fn(async () => manifest)
     };
     const sync = new SyncManager(new MemoryStorageDriver(), liveRoom);
 
     await sync.joinMatch(manifest, participant);
     await sync.startMatch(manifest, snapshot, [player], "2026-12-06T12:00:03.000Z");
+    await sync.advanceRound(manifest, advanceRounds, advanceSnapshot, 1, "2026-12-06T12:00:03.000Z");
     await sync.activateTiebreaker(manifest);
 
     expect(liveRoom.joinMatch).toHaveBeenCalledWith("partida_teste", {
@@ -131,6 +146,9 @@ describe("atividade sincronizada da partida", () => {
     });
     expect(liveRoom.startMatch).toHaveBeenCalledWith(
       "partida_teste", player.playerId, [], snapshot, "2026-12-06T12:00:03.000Z"
+    );
+    expect(liveRoom.advanceRound).toHaveBeenCalledWith(
+      "partida_teste", player.playerId, advanceRounds, advanceSnapshot, 1, "2026-12-06T12:00:03.000Z"
     );
     expect(liveRoom.activateTiebreaker).toHaveBeenCalledWith("partida_teste", player.playerId);
   });

@@ -1,4 +1,6 @@
 import type { RoomManifestMutation, RoomNamespaceBinding, RoomWorkerServices, WorkerEnv } from "./handler.js";
+import type { RoomGameContext } from "./room-state.js";
+import type { ResultFile } from "../../../src/types/index.js";
 import { HttpError } from "./errors.js";
 
 const MAX_TOKEN_LENGTH = 8192;
@@ -66,6 +68,14 @@ function parseMutation(action: string, body: Record<string, unknown>): RoomManif
       body.snapshot && typeof body.snapshot === "object" && !Array.isArray(body.snapshot)) {
     return { type: "start", playerId, rounds: body.rounds, snapshot: body.snapshot, startsAtIso: body.startsAtIso };
   }
+  if (action === "advance" && Array.isArray(body.rounds) && typeof body.startsAtIso === "string" &&
+      Number.isInteger(body.activeRoundIndex) && body.snapshot && typeof body.snapshot === "object" &&
+      !Array.isArray(body.snapshot)) {
+    return {
+      type: "advance", playerId, rounds: body.rounds, snapshot: body.snapshot,
+      activeRoundIndex: body.activeRoundIndex as number, startsAtIso: body.startsAtIso
+    };
+  }
   if (action === "tiebreaker") return { type: "tiebreaker", playerId };
   return null;
 }
@@ -75,6 +85,26 @@ function roomRoute(pathname: string): { matchId: string; action: string } | null
   if (segments.length !== 3 || segments[0] !== "rooms" ||
       !/^partida_[A-Za-z0-9-]{1,80}$/.test(segments[1])) return null;
   return { matchId: segments[1], action: segments[2] };
+}
+
+async function postRoomJsonWithRetry(
+  stub: { fetch(request: Request): Promise<Response> },
+  pathname: string,
+  value: unknown
+): Promise<Response> {
+  let lastResponse: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await stub.fetch(new Request(`https://quiz-room.internal${pathname}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(value)
+      }));
+      lastResponse = response;
+      if (response.ok || response.status < 500) return response;
+    } catch { /* retry transient Durable Object transport failures */ }
+  }
+  return lastResponse ?? jsonResponse({ error: "room-service-unavailable" }, 503, "");
 }
 
 export function createRoomWorkerHandler(
@@ -91,18 +121,167 @@ export function createRoomWorkerHandler(
     const route = roomRoute(new URL(request.url).pathname);
     if (!route) return jsonResponse({ error: "not-found" }, 404, origin);
 
-    if ((route.action === "join" || route.action === "start" || route.action === "tiebreaker") &&
+    if (route.action === "activity" && request.method === "GET") {
+      const authorization = request.headers.get("authorization") ?? "";
+      const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+      if (!token) return jsonResponse({ error: "authentication-required" }, 401, origin);
+      if (token.length > MAX_TOKEN_LENGTH) return jsonResponse({ error: "invalid-token" }, 413, origin);
+      const playerId = new URL(request.url).searchParams.get("playerId") ?? "";
+      if (!/^jogador_[A-Za-z0-9_-]{1,120}$/.test(playerId)) {
+        return jsonResponse({ error: "invalid-player" }, 400, origin);
+      }
+      try {
+        const identity = await services.authorizeRoom(token, route.matchId, playerId, env);
+        if (!identity) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+        const roomNamespace = boundRooms ?? env.ROOMS;
+        if (!roomNamespace) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+        const stub = roomNamespace.get(roomNamespace.idFromName(route.matchId));
+        const upstream = await stub.fetch(new Request(
+          `https://quiz-room.internal/activity?viewer=${encodeURIComponent(identity.playerId)}`
+        ));
+        if (!upstream.ok) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+        const activity = await upstream.json().catch(() => null);
+        if (!activity || typeof activity !== "object" || Array.isArray(activity)) {
+          return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+        }
+        return jsonResponse(activity, 200, origin);
+      } catch (error) {
+        if (error instanceof HttpError) return jsonResponse({ error: error.code }, error.status, origin);
+        return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+      }
+    }
+
+    if (route.action === "finalize" && request.method === "POST") {
+      const authorization = request.headers.get("authorization") ?? "";
+      const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+      if (!token) return jsonResponse({ error: "authentication-required" }, 401, origin);
+      if (token.length > MAX_TOKEN_LENGTH) return jsonResponse({ error: "invalid-token" }, 413, origin);
+      const body = await readJson(request);
+      if (!body || typeof body.playerId !== "string" ||
+          !/^jogador_[A-Za-z0-9_-]{1,120}$/.test(body.playerId)) {
+        return jsonResponse({ error: "invalid-player" }, 400, origin);
+      }
+      try {
+        const identity = await services.authorizeRoom(token, route.matchId, body.playerId, env);
+        if (!identity) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+        const roomNamespace = boundRooms ?? env.ROOMS;
+        if (!roomNamespace || !services.persistFinalResults) {
+          return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+        }
+        const stub = roomNamespace.get(roomNamespace.idFromName(route.matchId));
+        const response = await stub.fetch(new Request("https://quiz-room.internal/final-results"));
+        if (!response.ok) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+        const state = await response.json().catch(() => null) as {
+          ready?: unknown; results?: unknown
+        } | null;
+        if (state?.ready !== true) {
+          return jsonResponse({ ready: false, results: Array.isArray(state?.results) ? state.results : [] }, 200, origin);
+        }
+        if (!Array.isArray(state.results)) return jsonResponse({ error: "room-final-results-invalid" }, 502, origin);
+        const persisted = await services.persistFinalResults(token, route.matchId, identity.playerId,
+          state.results as ResultFile[], env);
+        if (!persisted) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+        return jsonResponse({ ready: true, results: persisted }, 200, origin);
+      } catch (error) {
+        if (error instanceof HttpError) return jsonResponse({ error: error.code }, error.status, origin);
+        return jsonResponse({ error: "room-finalize-failed" }, 502, origin);
+      }
+    }
+
+    if ((route.action === "join" || route.action === "start" || route.action === "advance" || route.action === "tiebreaker") &&
         request.method === "POST") {
       const authorization = request.headers.get("authorization") ?? "";
       const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
       if (!token) return jsonResponse({ error: "authentication-required" }, 401, origin);
       if (token.length > MAX_TOKEN_LENGTH) return jsonResponse({ error: "invalid-token" }, 413, origin);
-      const body = await readJson(request, route.action === "start" ? MAX_START_BODY_LENGTH : MAX_BODY_LENGTH);
+      const body = await readJson(request, route.action === "start" || route.action === "advance"
+        ? MAX_START_BODY_LENGTH : MAX_BODY_LENGTH);
       const mutation = body ? parseMutation(route.action, body) : null;
       if (!mutation) return jsonResponse({ error: "invalid-room-mutation" }, 400, origin);
       try {
+        const roomNamespace = boundRooms ?? env.ROOMS;
+        if (mutation.type === "advance") {
+          if (!roomNamespace) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+          const identity = await services.authorizeRoom(token, route.matchId, mutation.playerId, env);
+          if (!identity) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+          const stub = roomNamespace.get(roomNamespace.idFromName(route.matchId));
+          const validation = await stub.fetch(new Request("https://quiz-room.internal/validate-advance", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              playerId: identity.playerId,
+              isAdmin: identity.isAdmin,
+              rounds: mutation.rounds,
+              snapshot: mutation.snapshot,
+              activeRoundIndex: mutation.activeRoundIndex,
+              startsAtIso: mutation.startsAtIso
+            })
+          }));
+          if (!validation.ok) {
+            const result = await validation.json().catch(() => null) as { error?: unknown } | null;
+            return jsonResponse({
+              error: typeof result?.error === "string" ? result.error : "round-advance-unavailable"
+            }, validation.status === 409 ? 409 : 503, origin);
+          }
+        }
+        if (mutation.type === "tiebreaker") {
+          if (!roomNamespace) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+          const identity = await services.authorizeRoom(token, route.matchId, mutation.playerId, env);
+          if (!identity) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+          const stub = roomNamespace.get(roomNamespace.idFromName(route.matchId));
+          const validation = await stub.fetch(new Request("https://quiz-room.internal/validate-tiebreaker", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ playerId: identity.playerId, isAdmin: identity.isAdmin })
+          }));
+          if (!validation.ok) {
+            const result = await validation.json().catch(() => null) as { error?: unknown } | null;
+            return jsonResponse({
+              error: typeof result?.error === "string" ? result.error : "tiebreaker-unavailable"
+            }, validation.status === 409 ? 409 : 503, origin);
+          }
+        }
         const manifest = await services.mutateRoom(token, route.matchId, mutation, env);
         if (!manifest) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+        if ((mutation.type === "start" || mutation.type === "advance") && mutation.snapshot &&
+            typeof mutation.snapshot === "object" && !Array.isArray(mutation.snapshot)) {
+          if (!roomNamespace) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+          const updated = manifest as Record<string, unknown>;
+          const rounds = Array.isArray(updated.rounds) ? updated.rounds as Record<string, unknown>[] : [];
+          const tiebreakerIndex = typeof updated.tiebreakerRoundId === "string"
+            ? rounds.findIndex((round) => round.roundId === updated.tiebreakerRoundId)
+            : -1;
+          const context: RoomGameContext = {
+            matchId: route.matchId,
+            createdBy: String(updated.createdBy ?? ""),
+            status: "in_progress",
+            activeRoundIndex: Number(updated.activeRoundIndex ?? 0),
+            requiredRoundCount: tiebreakerIndex >= 0 && updated.tiebreakerActive !== true
+              ? tiebreakerIndex : rounds.length,
+            startsAtIso: String(updated.startsAtIso ?? ""),
+            roster: Array.isArray(updated.roster) ? updated.roster as RoomGameContext["roster"] : [],
+            snapshot: mutation.snapshot as RoomGameContext["snapshot"]
+          };
+          const stub = roomNamespace.get(roomNamespace.idFromName(route.matchId));
+          const contextResponse = await postRoomJsonWithRetry(stub, "/context", context);
+          if (!contextResponse.ok) return jsonResponse({ error: "room-context-unavailable" }, 502, origin);
+        }
+        if (mutation.type === "tiebreaker") {
+          if (!roomNamespace) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+          const updated = manifest as Record<string, unknown>;
+          const rounds = Array.isArray(updated.rounds) ? updated.rounds as Record<string, unknown>[] : [];
+          const activeRoundIndex = typeof updated.tiebreakerRoundId === "string"
+            ? rounds.findIndex((round) => round.roundId === updated.tiebreakerRoundId)
+            : -1;
+          if (activeRoundIndex < 0 || typeof updated.startsAtIso !== "string") {
+            return jsonResponse({ error: "tiebreaker-unavailable" }, 409, origin);
+          }
+          const stub = roomNamespace.get(roomNamespace.idFromName(route.matchId));
+          const contextResponse = await postRoomJsonWithRetry(stub, "/activate-tiebreaker", {
+            activeRoundIndex, startsAtIso: updated.startsAtIso
+          });
+          if (!contextResponse.ok) return jsonResponse({ error: "room-context-unavailable" }, 502, origin);
+        }
         return jsonResponse({ manifest }, 200, origin);
       } catch (error) {
         if (error instanceof HttpError) return jsonResponse({ error: error.code }, error.status, origin);
@@ -128,6 +307,14 @@ export function createRoomWorkerHandler(
       try {
         const identity = await services.authorizeRoom(token, route.matchId, body.playerId, env);
         if (!identity) return jsonResponse({ error: "room-access-denied" }, 403, origin);
+        if (identity.matchStatus === "in_progress") {
+          const status = await stub.fetch(new Request("https://quiz-room.internal/context-status"));
+          const value = await status.json().catch(() => null) as { available?: unknown } | null;
+          if (!status.ok) return jsonResponse({ error: "room-service-unavailable" }, 503, origin);
+          if (value?.available !== true) {
+            return jsonResponse({ error: "room-context-unavailable" }, 409, origin);
+          }
+        }
         const upstream = await stub.fetch(new Request("https://quiz-room.internal/ticket", {
           method: "POST",
           headers: { "content-type": "application/json" },

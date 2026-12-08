@@ -20,8 +20,8 @@ const baseManifest: MatchManifest = {
 };
 const snapshot: Snapshot = { schemaVersion: "1.0.0", matchId: "partida_final", rounds: [] };
 const tiedRanking: RankedEntry[] = [
-  { playerId: "jogador_ana", points: 2, correctCount: 2, fastestCorrectMs: 500, position: 1 },
-  { playerId: "jogador_bia", points: 2, correctCount: 2, fastestCorrectMs: 500, position: 2 }
+  { playerId: "jogador_ana", points: 2, correctCount: 2, roundWins: 0, position: 1 },
+  { playerId: "jogador_bia", points: 2, correctCount: 2, roundWins: 0, position: 2 }
 ];
 
 function makeApp() {

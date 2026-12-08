@@ -53,7 +53,7 @@ describe("fluxo multiplayer descentralizado", () => {
   it("partida completa: 3 jogadores, rankings determinísticos idênticos em qualquer cliente", async () => {
     const { sync, matchId, snapshot, manifest } = await setup();
 
-    // Ana acerta 3 questões (a mais rápida em todas), Beto 2, Clara 1.
+    // Esta rota usa armazenamento simples sem ordem de sala: os acertos empatam.
     const ids = snapshot.rounds[0].questions.map((q) => q.questionInstanceId);
     const results: ResultFile[] = [];
 
@@ -106,8 +106,8 @@ describe("fluxo multiplayer descentralizado", () => {
     expect(consolidated1.ranking).toEqual(consolidated2.ranking);
     expect(consolidated1.provisional).toBe(false);
     expect(consolidated1.ranking[0].playerId).toBe("jogador_ana");
-    expect(consolidated1.ranking[0].points).toBe(3);
-    expect(consolidated1.ranking.find((r) => r.playerId === "jogador_beto")!.points).toBe(1);
+    expect(consolidated1.ranking[0].points).toBe(31); // 3 × 10 + ponto por vencer a rodada
+    expect(consolidated1.ranking.find((r) => r.playerId === "jogador_beto")!.points).toBe(10);
 
     // Ranking calculado localmente (sem Drive) também bate — todos os clientes rodam o mesmo algoritmo
     const local = computeRanking({
@@ -144,9 +144,9 @@ describe("fluxo multiplayer descentralizado", () => {
     await drive.writeFile(`partidas/${matchId}/partida.json`, JSON.stringify(teamManifest, null, 2));
     const ids = snapshot.rounds[0].questions.map((q) => q.questionInstanceId);
     const rankingLike = [
-      { playerId: "jogador_ana", points: 5, correctCount: 5, fastestCorrectMs: 900, position: 1 },
-      { playerId: "jogador_beto", points: 1, correctCount: 1, fastestCorrectMs: 1200, position: 2 },
-      { playerId: "jogador_clara", points: 2, correctCount: 2, fastestCorrectMs: 1000, position: 3 }
+      { playerId: "jogador_ana", points: 5, correctCount: 5, roundWins: 1, position: 1 },
+      { playerId: "jogador_beto", points: 1, correctCount: 1, roundWins: 0, position: 2 },
+      { playerId: "jogador_clara", points: 2, correctCount: 2, roundWins: 0, position: 3 }
     ];
     const teams = sync.computeTeams(teamManifest, rankingLike as any);
     expect(teams.find((t) => t.team === "Times A")!.score).toBeCloseTo(3, 10); // (5+1)/2

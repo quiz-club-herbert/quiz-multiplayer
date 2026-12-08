@@ -70,8 +70,8 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
     const first = ranking[0];
     const second = ranking[1];
     return first.points === second.points &&
-      first.correctCount === second.correctCount &&
-      first.fastestCorrectMs === second.fastestCorrectMs;
+      first.roundWins === second.roundWins &&
+      first.correctCount === second.correctCount;
   }
 
   async function enterTiebreakerIfNeeded(nextManifest = manifest) {
@@ -125,7 +125,7 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
   }
 
   async function refresh() {
-    const consolidated = await app.sync.consolidate(manifest, snapshot);
+    const consolidated = await app.sync.consolidate(manifest, snapshot, app.player ?? undefined);
     const { ranking, teams, provisional, pendingPlayers } = consolidated;
     if (!active) return provisional;
 
@@ -176,7 +176,7 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
       el("h2", {}, [`Pontuação oficial — ${manifest.title}`]),
       podium, list,
       el("p", { class: "muted mt" }, [
-        "Regra: +1 para a resposta correta mais rápida (medida no dispositivo de cada jogador); empates exatos em ms recebem +1 cada. Acertos totais são estatística separada."
+        "Regra: acertos valem 10, 8, 6 e 4 pontos pela ordem em que a sala recebe as respostas; os seguintes valem 4. Erros e tempo esgotado valem 0. Quem vence a rodada ganha +1 ponto completo."
       ])
     );
     rankingCard.style.display = "";
@@ -261,7 +261,7 @@ export async function resultsScreen(root: HTMLElement, app: App, matchId: string
         e.playerId === app.player?.playerId ? el("span", { class: "you-tag" }, ["tu"]) : null
       ]),
       el("span", { class: "speed" }, [
-        e.fastestCorrectMs != null ? `⚡ ${(e.fastestCorrectMs / 1000).toFixed(2)} s` : "—",
+        `${e.roundWins} vitória(s) de rodada`,
         ` · ${e.correctCount} acerto(s)`
       ]),
       el("span", { class: "pts" }, [`${e.points} pts`])

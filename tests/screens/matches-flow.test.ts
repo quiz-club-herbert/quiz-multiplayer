@@ -54,8 +54,8 @@ describe("criação de uma partida", () => {
     await vi.waitFor(() => expect(sync.publishMatch).toHaveBeenCalledOnce());
     await Promise.resolve();
 
-    expect(state.published?.manifest.tiebreakerRoundId).toBe("round_02");
-    expect(state.published?.manifest.rounds).toHaveLength(2);
+    expect(state.published?.manifest.tiebreakerRoundId).toBe("round_03");
+    expect(state.published?.manifest.rounds).toHaveLength(3);
     expect(state.published?.snapshot.rounds.at(-1)?.timeLimitMs).toBe(5000);
     expect(app.navigate).toHaveBeenCalledOnce();
     expect(state.lobbyRoot?.textContent).toContain("Votação da categoria");

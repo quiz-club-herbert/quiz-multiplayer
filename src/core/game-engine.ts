@@ -157,11 +157,11 @@ export class GameEngine {
     for (const round of this.snapshot.rounds) {
       for (const sq of round.questions) {
         const att = this.attempts.get(sq.questionInstanceId);
-        if (!att) continue;
+        if (!att || att.status === "pending") continue;
         answers.push({
           questionInstanceId: sq.questionInstanceId,
           questionId: sq.question.id,
-          status: att.status === "pending" ? "invalidated" : att.status,
+          status: att.status,
           selectedOptionId: att.status === "answered" && sq.question.type === "multiple_choice"
             ? att.selectedOptionId ?? null : null,
           selectedAnswer: att.status === "answered" && sq.question.type === "true_false"
@@ -197,7 +197,14 @@ export class GameEngine {
         responseTimeMs: a.responseTimeMs ?? undefined
       });
     }
-    this.currentRoundIndex = Math.max(0, result.currentRound - 1);
+    const savedRoundIndex = Math.max(0, result.currentRound - 1);
+    const publishedRoundIndex = Number.isInteger(this.manifest.activeRoundIndex)
+      ? Math.max(0, this.manifest.activeRoundIndex ?? 0)
+      : 0;
+    this.currentRoundIndex = Math.min(
+      Math.max(0, this.snapshot.rounds.length - 1),
+      Math.max(savedRoundIndex, publishedRoundIndex)
+    );
     if (this.manifest.tiebreakerActive && this.tiebreakerRoundIndex >= 0) {
       const tieRound = this.snapshot.rounds[this.tiebreakerRoundIndex];
       const tieHasAttempt = tieRound.questions.some((sq) => this.attempts.has(sq.questionInstanceId));
@@ -210,10 +217,9 @@ export class GameEngine {
     }
     const round = this.snapshot.rounds[this.currentRoundIndex];
     if (round) {
-      this.currentQuestionIndex = round.questions.findIndex(
-        (sq) => this.attempts.get(sq.questionInstanceId)?.status === "pending"
-      );
+      this.currentQuestionIndex = round.questions.findIndex((sq) => !this.attempts.has(sq.questionInstanceId));
       if (this.currentQuestionIndex < 0) this.currentQuestionIndex = round.questions.length;
     }
+    this.phase = "idle";
   }
 }

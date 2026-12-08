@@ -428,7 +428,8 @@ function createMatchCard(app: App, packs: QuestionPack[]): HTMLElement {
     }
   }, ["Publicar partida", el("span", { class: "button-arrow", "aria-hidden": "true" }, ["↗"])]);
 
-  roundsWrap.append(makeRoundRow(0));
+  // Duas rodadas tornam a votação da próxima categoria parte do fluxo padrão.
+  roundsWrap.append(makeRoundRow(0), makeRoundRow(1));
   card.append(
     el("label", {}, ["Nome da partida"]), titleInput,
     el("label", {}, ["Tipo"]), typeSelect,

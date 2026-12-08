@@ -84,9 +84,17 @@ export interface AnswerRecord {
   selectedAnswer?: boolean | null;
   /** inteiro não negativo, medido localmente; ausente em timeout/invalidated. */
   responseTimeMs?: number | null;
+  /** Ordem atribuída pela sala ao receber a resposta; não é tempo nem duração. */
+  responseOrder?: number;
   /** informativo — recalculado a partir do snapshot; nunca confiar cegamente. */
   correct?: boolean;
   answeredAtIso?: string;
+}
+
+export interface LiveAnswerAcknowledgement {
+  responseOrder: number | null;
+  /** Tempo restante da pausa curta antes da próxima pergunta desta rodada. */
+  nextQuestionInMs: number | null;
 }
 
 export interface ResultFile {
@@ -97,6 +105,12 @@ export interface ResultFile {
   currentRound: number;
   status: "joined" | "playing" | "finished" | "abandoned";
   answers: AnswerRecord[];
+  /** Cargas de recuperação persistidas no resultado individual. */
+  powerCharges?: number;
+  /** Rodadas em que a carga de último lugar já foi concedida. */
+  powerAwardedRounds?: number[];
+  /** Perguntas em que o jogador já gastou poder. */
+  usedPowerQuestionIds?: string[];
   updatedAtIso: string;
 }
 
@@ -116,9 +130,13 @@ export interface MatchManifest {
   syncWindowMs: number;
   /** Instante comum de início publicado pelo anfitrião. */
   startsAtIso?: string;
+  /** Índice zero-based da rodada comum atualmente publicada. */
+  activeRoundIndex?: number;
   /** Rodada reservada e escondida até haver empate no primeiro lugar. */
   tiebreakerRoundId?: string;
   tiebreakerActive?: boolean;
+  /** O Worker gravou os resultados validados pelo Durable Object. */
+  resultsFinalized?: boolean;
 }
 
 export interface MatchParticipant {
@@ -132,7 +150,17 @@ export interface CategoryVote {
   playerId: string;
   displayName: string;
   categoryId: string;
+  /** Rodada de destino; ausente nos votos do lobby inicial. */
+  roundIndex?: number;
   updatedAtIso: string;
+}
+
+export interface PowerUseEvent {
+  playerId: string;
+  displayName: string;
+  questionInstanceId: string;
+  removedOptionId?: string;
+  createdAtIso: string;
 }
 
 export interface MatchChatMessage {
@@ -159,6 +187,7 @@ export interface MatchActivityState {
   onlinePlayers?: { playerId: string; displayName: string }[];
   /** Resultados de sessão transmitidos pela sala WebSocket, sem leitura repetida no Firestore. */
   liveResults?: ResultFile[];
+  powerUses?: PowerUseEvent[];
 }
 
 export interface TeamStanding { team: string; score: number; }
@@ -167,7 +196,21 @@ export interface RankedEntry {
   playerId: string;
   points: number;
   correctCount: number;
-  fastestCorrectMs: number | null;
+  roundWins: number;
+  position: number;
+}
+
+export interface GlobalLeaderboardEntry {
+  playerId: string;
+  displayName: string;
+  avatarId?: string;
+  gamesPlayed: number;
+  points: number;
+  roundWins: number;
+  correctAnswers: number;
+  answeredQuestions: number;
+  accuracyPercent: number;
+  podiums: number;
   position: number;
 }
 

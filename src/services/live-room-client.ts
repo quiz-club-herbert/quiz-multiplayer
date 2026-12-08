@@ -1,5 +1,6 @@
 import type {
-  MatchActivityState, MatchChatMessage, MatchManifest, MatchParticipant, QuickReaction, ResultFile, RoundConfig, Snapshot
+  LiveAnswerAcknowledgement, MatchActivityState, MatchChatMessage, MatchManifest,
+  MatchParticipant, QuickReaction, ResultFile, RoundConfig, Snapshot
 } from "../types/index.js";
 
 export type RoomConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected";
@@ -44,7 +45,9 @@ interface RoomSession {
 
 type SocketFactory = (url: string) => RoomSocketLike;
 
-const EMPTY_ACTIVITY: MatchActivityState = { votes: [], messages: [], reactions: [], onlinePlayers: [], liveResults: [] };
+const EMPTY_ACTIVITY: MatchActivityState = {
+  votes: [], messages: [], reactions: [], onlinePlayers: [], liveResults: [], powerUses: []
+};
 const SOCKET_OPEN = 1;
 const LEASE_REFRESH_MS = 180_000;
 const LEASE_RETRY_MS = 15_000;
@@ -76,6 +79,9 @@ function normalizedActivity(value: unknown, matchId: string): MatchActivityState
       currentRound: result.currentRound,
       status: result.status as ResultFile["status"],
       answers: result.answers as ResultFile["answers"],
+      ...(Number.isInteger(result.powerCharges) ? { powerCharges: Number(result.powerCharges) } : {}),
+      ...(Array.isArray(result.powerAwardedRounds)
+        ? { powerAwardedRounds: result.powerAwardedRounds.filter(Number.isInteger) as number[] } : {}),
       updatedAtIso: result.updatedAtIso
     }];
   }) : [];
@@ -84,22 +90,53 @@ function normalizedActivity(value: unknown, matchId: string): MatchActivityState
     messages: raw.messages as MatchActivityState["messages"],
     reactions: raw.reactions as MatchActivityState["reactions"],
     onlinePlayers,
-    liveResults
+    liveResults,
+    powerUses: Array.isArray(raw.powerUses) ? raw.powerUses.flatMap((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+      const event = entry as Record<string, unknown>;
+      if (typeof event.playerId !== "string" || typeof event.displayName !== "string" ||
+          typeof event.questionInstanceId !== "string" || typeof event.createdAtIso !== "string") return [];
+      return [{
+        playerId: event.playerId,
+        displayName: event.displayName,
+        questionInstanceId: event.questionInstanceId,
+        ...(typeof event.removedOptionId === "string" ? { removedOptionId: event.removedOptionId } : {}),
+        createdAtIso: event.createdAtIso
+      }];
+    }) : []
   };
 }
 
 function errorMessage(code: string): string {
   const messages: Record<string, string> = {
     "room-access-denied": "Acesso à sala recusado. Confirma se a tua conta está ativa e nesta partida.",
+    "room-context-unavailable": "Esta partida começou numa versão anterior e não pode continuar com a nova pontuação justa. O anfitrião precisa iniciar uma revanche.",
     "authentication-required": "A sessão expirou. Entra novamente para continuar.",
     "invalid-room-ticket": "A sessão da sala expirou. A tentar ligar novamente.",
     "chat-empty": "A mensagem não pode ficar vazia.",
     "chat-too-long": "A mensagem pode ter até 240 caracteres.",
     "chat-rate-limited": "Aguarda um instante antes de enviar outra mensagem.",
     "vote-rate-limited": "Aguarda um instante antes de alterar o teu voto.",
+    "invalid-category-vote": "Este voto não corresponde às opções válidas da rodada.",
+    "vote-options-not-ready": "O anfitrião ainda está a preparar as categorias. Tenta novamente em instantes.",
+    "vote-options-conflict": "As categorias disponíveis mudaram. Atualiza a votação.",
+    "vote-closed": "A votação fechou quando todos confirmaram o voto.",
     "reaction-rate-limited": "Aguarda um instante antes de enviar outra reação.",
     "invalid-category": "Categoria inválida.",
     "invalid-reaction": "Reação inválida.",
+    "invalid-power-use": "Não foi possível aplicar este poder.",
+    "no-power-charges": "Não tens cargas de poder disponíveis.",
+    "power-already-used": "Já usaste um poder nesta pergunta.",
+    "question-not-current": "A sala ainda não aceitou a pergunta anterior.",
+    "question-not-started": "A sala ainda não confirmou o início desta pergunta.",
+    "answer-time-expired": "O tempo desta pergunta terminou no relógio da sala.",
+    "invalid-answer-for-question": "A resposta não corresponde ao tipo desta pergunta.",
+    "answer-already-recorded": "A primeira resposta já foi registrada e não pode ser trocada.",
+    "round-advance-unavailable": "A rodada atual ainda não foi concluída ou o anfitrião já avançou.",
+    "round-vote-incomplete": "Todos precisam votar antes de iniciar a próxima rodada.",
+    "round-vote-not-ready": "A votação da próxima categoria ainda não foi registrada.",
+    "round-category-mismatch": "A categoria escolhida não corresponde ao resultado da votação.",
+    "round-snapshot-changed": "As perguntas de uma rodada anterior foram alteradas.",
     "room-auth-unavailable": "O serviço de sala não está disponível. Tenta novamente.",
     "room-service-unavailable": "O serviço de sala não está disponível. Tenta novamente.",
     "room-socket-capacity": "Esta sala já está aberta em demasiados dispositivos para este jogador."
@@ -131,7 +168,24 @@ export class FirebaseLiveRoomClient {
     player: Pick<MatchParticipant, "playerId" | "displayName">
   ): Promise<MatchActivityState> {
     const session = this.getSession(matchId, player);
-    return Promise.resolve(structuredClone(session.activity ?? EMPTY_ACTIVITY));
+    return this.fetchFreshActivity(session);
+  }
+
+  private async fetchFreshActivity(session: RoomSession): Promise<MatchActivityState> {
+    const token = await this.tokenProvider();
+    const url = `${this.baseUrl}/rooms/${encodeURIComponent(session.matchId)}/activity?playerId=${encodeURIComponent(session.player.playerId)}`;
+    const response = await this.fetcher(url, { method: "GET", headers: { authorization: `Bearer ${token}` } });
+    const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (!response.ok) {
+      const code = typeof body?.error === "string" ? body.error : "room-service-unavailable";
+      const error = new Error(errorMessage(code));
+      if (response.status === 401 || response.status === 403) error.name = "RoomAccessError";
+      throw error;
+    }
+    const activity = normalizedActivity(body, session.matchId);
+    if (!activity) throw new Error("A sala devolveu um estado inválido.");
+    this.publishActivity(session, activity);
+    return structuredClone(activity);
   }
 
   retryConnection(
@@ -181,9 +235,13 @@ export class FirebaseLiveRoomClient {
   voteCategory(
     matchId: string,
     player: Pick<MatchParticipant, "playerId" | "displayName">,
-    categoryId: string
+    categoryId: string,
+    roundIndex?: number,
+    options?: { id: string; label: string; packIds: string[] }[]
   ): Promise<void> {
-    return this.sendCommand(matchId, player, "vote.set", { categoryId }).then(() => undefined);
+    return this.sendCommand(matchId, player, "vote.set", {
+      categoryId, ...(roundIndex === undefined ? {} : { roundIndex }), ...(options ? { options } : {})
+    }).then(() => undefined);
   }
 
   sendReaction(
@@ -194,13 +252,36 @@ export class FirebaseLiveRoomClient {
     return this.sendCommand(matchId, player, "reaction.send", { emoji }).then(() => undefined);
   }
 
+  markQuestionReady(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    questionInstanceId: string
+  ): Promise<number | null> {
+    return this.sendCommand(matchId, player, "question.ready", { questionInstanceId }).then((result) => {
+      const remainingMs = (result as { remainingMs?: unknown } | null)?.remainingMs;
+      return Number.isInteger(remainingMs) && Number(remainingMs) >= 0 ? Number(remainingMs) : null;
+    });
+  }
+
+  sendPowerUse(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">,
+    questionInstanceId: string
+  ): Promise<string> {
+    return this.sendCommand(matchId, player, "power.use", { questionInstanceId }).then((result) => {
+      const removedOptionId = (result as { removedOptionId?: unknown } | null)?.removedOptionId;
+      if (typeof removedOptionId !== "string") throw new Error("A sala não informou qual alternativa foi removida.");
+      return removedOptionId;
+    });
+  }
+
   publishResult(
     matchId: string,
     player: Pick<MatchParticipant, "playerId" | "displayName">,
     result: ResultFile
-  ): Promise<void> {
+  ): Promise<LiveAnswerAcknowledgement> {
     const answer = result.answers.at(-1);
-    if (!answer) return Promise.resolve();
+    if (!answer) return Promise.resolve({ responseOrder: null, nextQuestionInMs: null });
     return this.sendCommand(matchId, player, "result.update", {
       matchId,
       revision: result.revision,
@@ -216,7 +297,20 @@ export class FirebaseLiveRoomClient {
         responseTimeMs: answer.responseTimeMs ?? null,
         ...(answer.answeredAtIso ? { answeredAtIso: answer.answeredAtIso } : {})
       }
-    }).then(() => undefined);
+    }).then((ack) => {
+      const responseOrder = ack && typeof ack === "object"
+        ? (ack as { responseOrder?: unknown }).responseOrder
+        : undefined;
+      const nextQuestionInMs = ack && typeof ack === "object"
+        ? (ack as { nextQuestionInMs?: unknown }).nextQuestionInMs
+        : undefined;
+      return {
+        responseOrder: Number.isInteger(responseOrder) && Number(responseOrder) > 0
+          ? Number(responseOrder) : null,
+        nextQuestionInMs: Number.isInteger(nextQuestionInMs) && Number(nextQuestionInMs) >= 0
+          ? Number(nextQuestionInMs) : null
+      };
+    });
   }
 
   async syncResult(
@@ -244,6 +338,30 @@ export class FirebaseLiveRoomClient {
     }
   }
 
+  async finalizeMatch(
+    matchId: string,
+    player: Pick<MatchParticipant, "playerId" | "displayName">
+  ): Promise<{ ready: boolean; results: ResultFile[] }> {
+    if (!/^partida_[A-Za-z0-9-]{1,80}$/.test(matchId)) throw new Error("Identificador de partida inválido.");
+    const token = await this.tokenProvider();
+    const response = await this.fetcher(`${this.baseUrl}/rooms/${encodeURIComponent(matchId)}/finalize`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ playerId: player.playerId })
+    });
+    const value = await response.json().catch(() => null) as {
+      ready?: unknown; results?: unknown; error?: unknown
+    } | null;
+    if (!response.ok) {
+      const code = typeof value?.error === "string" ? value.error : "room-service-unavailable";
+      throw new Error(errorMessage(code));
+    }
+    if (typeof value?.ready !== "boolean" || !Array.isArray(value.results)) {
+      throw new Error("O serviço devolveu resultados inválidos.");
+    }
+    return { ready: value.ready, results: value.results as ResultFile[] };
+  }
+
   joinMatch(matchId: string, participant: MatchParticipant): Promise<MatchManifest> {
     return this.mutateRoom(matchId, "join", {
       playerId: participant.playerId,
@@ -261,13 +379,24 @@ export class FirebaseLiveRoomClient {
     return this.mutateRoom(matchId, "start", { playerId, rounds, snapshot, startsAtIso });
   }
 
+  advanceRound(
+    matchId: string,
+    playerId: string,
+    rounds: RoundConfig[],
+    snapshot: Snapshot,
+    activeRoundIndex: number,
+    startsAtIso: string
+  ): Promise<MatchManifest> {
+    return this.mutateRoom(matchId, "advance", { playerId, rounds, snapshot, activeRoundIndex, startsAtIso });
+  }
+
   activateTiebreaker(matchId: string, playerId: string): Promise<MatchManifest> {
     return this.mutateRoom(matchId, "tiebreaker", { playerId });
   }
 
   private async mutateRoom(
     matchId: string,
-    action: "join" | "start" | "tiebreaker",
+    action: "join" | "start" | "advance" | "tiebreaker",
     body: Record<string, unknown>
   ): Promise<MatchManifest> {
     if (!/^partida_[A-Za-z0-9-]{1,80}$/.test(matchId)) throw new Error("Identificador de partida inválido.");
@@ -284,6 +413,8 @@ export class FirebaseLiveRoomClient {
       const code = typeof result?.error === "string" ? result.error : "room-service-unavailable";
       const message = code === "room-not-open"
         ? "Esta sala já começou e não aceita novas pessoas."
+        : code === "round-advance-unavailable"
+          ? "A sala já avançou ou ainda não está pronta para a próxima rodada."
         : code === "tiebreaker-unavailable"
           ? "Esta partida não tem desempate disponível."
           : code === "room-manifest-conflict"
@@ -421,8 +552,20 @@ export class FirebaseLiveRoomClient {
       if (!pending) return;
       clearTimeout(pending.timer);
       session.pending.delete(value.id);
-      if (value.ok === true) pending.resolve(value.message);
-      else pending.reject(new Error(errorMessage(typeof value.error === "string" ? value.error : "")));
+      if (value.ok === true) pending.resolve(value.message ?? {
+        ...(Number.isInteger(value.responseOrder) ? { responseOrder: value.responseOrder } : {}),
+        ...(typeof value.readyAtIso === "string" ? { readyAtIso: value.readyAtIso } : {}),
+        ...(Number.isInteger(value.remainingMs) ? { remainingMs: value.remainingMs } : {}),
+        ...(Number.isInteger(value.nextQuestionInMs) && Number(value.nextQuestionInMs) >= 0
+          ? { nextQuestionInMs: Number(value.nextQuestionInMs) } : {}),
+        ...(typeof value.removedOptionId === "string" ? { removedOptionId: value.removedOptionId } : {})
+      });
+      else {
+        const code = typeof value.error === "string" ? value.error : "";
+        const error = new Error(errorMessage(code));
+        Object.assign(error, { code });
+        pending.reject(error);
+      }
     }
   }
 
@@ -497,7 +640,7 @@ export class FirebaseLiveRoomClient {
   private sendCommand(
     matchId: string,
     player: Pick<MatchParticipant, "playerId" | "displayName">,
-    type: "chat.send" | "vote.set" | "reaction.send" | "result.update",
+    type: "chat.send" | "vote.set" | "reaction.send" | "question.ready" | "power.use" | "result.update",
     payload: Record<string, unknown>
   ): Promise<unknown> {
     const session = this.getSession(matchId, player);

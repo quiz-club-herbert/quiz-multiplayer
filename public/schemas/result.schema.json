@@ -39,6 +39,21 @@
         "abandoned"
       ]
     },
+    "powerCharges": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "powerAwardedRounds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 0 }
+    },
+    "usedPowerQuestionIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 160 }
+    },
     "updatedAtIso": {
       "type": "string",
       "format": "date-time"
@@ -92,6 +107,11 @@
               "null"
             ],
             "minimum": 0
+          },
+          "responseOrder": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
           },
           "correct": {
             "type": [

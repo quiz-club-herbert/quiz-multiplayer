@@ -40,6 +40,29 @@ async function untilSocketCreated(socketFactory: ReturnType<typeof makeClient>["
 afterEach(() => vi.useRealTimers());
 
 describe("Firebase live room client", () => {
+  it("loads a fresh authenticated room snapshot instead of using stale socket cache", async () => {
+    const socket = new MockSocket();
+    const serverResult = {
+      matchId: "partida_abc123", playerId: player.playerId, revision: 1,
+      currentRound: 1, status: "playing", answers: [], updatedAtIso: new Date().toISOString()
+    };
+    const { client, fetcher, tokenProvider } = makeClient(socket, Response.json({
+      votes: [], messages: [], reactions: [], results: [serverResult], powerUses: [], onlinePlayers: []
+    }));
+
+    const activity = await client.loadActivity("partida_abc123", player);
+
+    expect(tokenProvider).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0]?.[0]).toBe(
+      "https://worker.test/rooms/partida_abc123/activity?playerId=jogador_uid-ana"
+    );
+    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({
+      method: "GET", headers: { authorization: "Bearer firebase-id-token" }
+    });
+    expect(activity.liveResults).toMatchObject([{ playerId: player.playerId, revision: 1 }]);
+  });
+
   it("requests an authenticated one-use ticket and applies the initial room snapshot", async () => {
     const socket = new MockSocket();
     const { client, fetcher, tokenProvider, socketFactory } = makeClient(socket);
@@ -136,6 +159,14 @@ describe("Firebase live room client", () => {
     expect(reactionCommand).toMatchObject({ type: "reaction.send", emoji: "👏" });
     socket.message({ type: "ack", id: reactionCommand.id, ok: true });
     await expect(reaction).resolves.toBeUndefined();
+
+    const power = client.sendPowerUse("partida_abc123", player, "round_01_q001");
+    const powerCommand = JSON.parse(socket.sent[3]!);
+    expect(powerCommand).toMatchObject({
+      type: "power.use", questionInstanceId: "round_01_q001"
+    });
+    socket.message({ type: "ack", id: powerCommand.id, ok: true, removedOptionId: "c" });
+    await expect(power).resolves.toBe("c");
     dispose();
   });
 
@@ -154,6 +185,8 @@ describe("Firebase live room client", () => {
       revision: 1,
       currentRound: 1,
       status: "playing" as const,
+      powerCharges: 1,
+      powerAwardedRounds: [1],
       answers: [{ questionInstanceId: "round_01_q001", questionId: "q1", status: "answered" as const, selectedOptionId: "a" as const, responseTimeMs: 500 }],
       updatedAtIso: "2026-12-06T12:00:01.000Z"
     };
@@ -163,8 +196,8 @@ describe("Firebase live room client", () => {
       type: "result.update", matchId: "partida_abc123", revision: 1, currentRound: 1,
       status: "playing", answer: result.answers[0]
     });
-    socket.message({ type: "ack", id: command.id, ok: true });
-    await expect(published).resolves.toBeUndefined();
+    socket.message({ type: "ack", id: command.id, ok: true, responseOrder: 1, nextQuestionInMs: 3_000 });
+    await expect(published).resolves.toEqual({ responseOrder: 1, nextQuestionInMs: 3_000 });
     dispose();
   });
 

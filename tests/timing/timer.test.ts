@@ -27,6 +27,15 @@ describe("timer-engine (cronômetro local por dispositivo)", () => {
     expect(timer.elapsedMs()).toBe(1239);
   });
 
+  it("aceita o atraso estimado entre a confirmação da sala e o início do cronômetro visível", () => {
+    const clock = fakeClock(5000);
+    const timer = new TimerEngine(clock, 15000);
+    timer.start(undefined, 180);
+    expect(timer.elapsedMs()).toBe(180);
+    clock.advance(320);
+    expect(timer.elapsedMs()).toBe(500);
+  });
+
   it("dispara onTimeout quando o limite é atingido", async () => {
     vi.useFakeTimers();
     const onTimeout = vi.fn();

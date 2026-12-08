@@ -58,11 +58,17 @@ service cloud.firestore {
 
     function isOwnMatchFile(data) {
       let ownPlayerFile = 'jogador_' + request.auth.uid + '\\.json$';
+      let ownVoteFile = 'jogador_' + request.auth.uid + '(_r[0-9]{1,2})?\\.json$';
       return data.path.matches('^partidas/[^/]+/participantes/' + ownPlayerFile)
         || data.path.matches('^partidas/[^/]+/resultados/' + ownPlayerFile)
-        || data.path.matches('^partidas/[^/]+/atividade/votos/' + ownPlayerFile)
+        || data.path.matches('^partidas/[^/]+/atividade/votos/' + ownVoteFile)
         || data.path.matches('^partidas/[^/]+/atividade/reacoes/' + ownPlayerFile)
+        || data.path.matches('^partidas/[^/]+/atividade/poderes/' + ownPlayerFile)
         || data.path.matches('^partidas/[^/]+/atividade/chat/' + ownPlayerFile);
+    }
+
+    function isAuthoritativeResultFile(data) {
+      return data.path.matches('^partidas/[^/]+/resultados/jogador_[A-Za-z0-9_-]{1,120}\\.json$');
     }
 
     function isMemberCreatableMatchFile(data) {
@@ -100,6 +106,7 @@ service cloud.firestore {
           isActiveMember()
           && isMemberMatchFile(fileId, request.resource.data)
           && isMemberCreatableMatchFile(request.resource.data)
+          && !isAuthoritativeResultFile(request.resource.data)
         ));
       allow update: if validFile(fileId)
         && (isAdmin() || (
@@ -110,6 +117,8 @@ service cloud.firestore {
           && !isMatchControlFile(fileId, resource.data)
           && isOwnMatchFile(request.resource.data)
           && isOwnMatchFile(resource.data)
+          && !isAuthoritativeResultFile(request.resource.data)
+          && !isAuthoritativeResultFile(resource.data)
         ));
       allow delete: if false;
     }

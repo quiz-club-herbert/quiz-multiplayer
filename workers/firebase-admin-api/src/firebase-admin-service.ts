@@ -5,7 +5,6 @@ import {
   SignJWT
 } from "jose";
 import { snapshotHash } from "../../../src/core/question-engine.js";
-import { computeRanking } from "../../../src/core/scoring-engine.js";
 import type { ResultFile, Snapshot } from "../../../src/types/index.js";
 import { HttpError } from "./errors.js";
 import type {
@@ -26,6 +25,7 @@ const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/identitytoolkit",
   "https://www.googleapis.com/auth/datastore"
 ].join(" ");
+const MAX_ROOM_SNAPSHOT_BYTES = 800 * 1024;
 
 interface ServiceAccount {
   project_id: string;
@@ -84,6 +84,8 @@ interface RoomManifest {
   snapshotHash?: unknown;
   tiebreakerRoundId?: unknown;
   tiebreakerActive?: unknown;
+  activeRoundIndex?: unknown;
+  resultsFinalized?: unknown;
 }
 
 const accessTokens = new Map<string, { token: string; expiresAt: number }>();
@@ -266,72 +268,6 @@ async function readRoomFile(
   const content = document.fields?.content?.stringValue;
   if (typeof content !== "string" || typeof document.updateTime !== "string") return null;
   return { content, updateTime: document.updateTime };
-}
-
-async function readPlayerResult(
-  env: FirebaseAdminEnv,
-  matchId: string,
-  playerId: string,
-  fetcher: typeof fetch
-): Promise<ResultFile | null> {
-  const suffix = playerId.replace(/^jogador_/, "");
-  const file = await readRoomFile(env, `partidas/${matchId}/resultados/jogador_${suffix}.json`, fetcher);
-  if (!file) return null;
-  try {
-    const value: unknown = JSON.parse(file.content);
-    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const result = value as Record<string, unknown>;
-    if (result.schemaVersion !== "1.0.0" || result.matchId !== matchId || result.playerId !== playerId ||
-        !Number.isInteger(result.revision) || !Number.isInteger(result.currentRound) ||
-        !["joined", "playing", "finished", "abandoned"].includes(String(result.status)) ||
-        !Array.isArray(result.answers) || typeof result.updatedAtIso !== "string") return null;
-    return result as unknown as ResultFile;
-  } catch { return null; }
-}
-
-async function isEligibleForTiebreaker(
-  env: FirebaseAdminEnv,
-  matchId: string,
-  manifest: RoomManifest,
-  fetcher: typeof fetch
-): Promise<boolean> {
-  if (!Array.isArray(manifest.roster) || !manifest.roster.length || manifest.roster.length > 20 ||
-      !Array.isArray(manifest.rounds) || typeof manifest.tiebreakerRoundId !== "string" ||
-      typeof manifest.snapshotHash !== "string") return false;
-  const roster = manifest.roster.flatMap((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-    const playerId = (entry as Record<string, unknown>).playerId;
-    return typeof playerId === "string" && /^jogador_[A-Za-z0-9_-]{1,120}$/.test(playerId)
-      ? [{ playerId }]
-      : [];
-  });
-  if (roster.length !== manifest.roster.length) return false;
-
-  const snapshotFile = await readRoomFile(env, `partidas/${matchId}/perguntas_snapshot.json`, fetcher);
-  if (!snapshotFile) return false;
-  let snapshot: Snapshot;
-  try { snapshot = JSON.parse(snapshotFile.content) as Snapshot; }
-  catch { return false; }
-  if (snapshot.matchId !== matchId || !Array.isArray(snapshot.rounds) ||
-      snapshotHash(snapshot) !== manifest.snapshotHash) return false;
-
-  const results: ResultFile[] = [];
-  for (const member of roster) {
-    const result = await readPlayerResult(env, matchId, member.playerId, fetcher);
-    if (!result || result.status !== "finished") return false;
-    const requiredQuestionIds = snapshot.rounds
-      .filter((round) => round.roundId !== manifest.tiebreakerRoundId)
-      .flatMap((round) => round.questions.map((question) => question.questionInstanceId));
-    const answeredQuestionIds = new Set(result.answers.map((answer) => answer.questionInstanceId));
-    if (requiredQuestionIds.some((questionId) => !answeredQuestionIds.has(questionId))) return false;
-    results.push(result);
-  }
-  const maxRoundReached = Math.max(1, ...results.map((result) => result.currentRound));
-  const ranking = computeRanking({ snapshot, results, roster, maxRoundReached });
-  if (ranking.length < 2) return false;
-  return ranking[0].points === ranking[1].points &&
-    ranking[0].correctCount === ranking[1].correctCount &&
-    ranking[0].fastestCorrectMs === ranking[1].fastestCorrectMs;
 }
 
 async function commitRoomStart(
@@ -549,7 +485,8 @@ export function createFirebaseAdminServices(
         email: identity.email,
         playerId,
         displayName: rosterMember.displayName,
-        isAdmin
+        isAdmin,
+        matchStatus: manifest.status
       };
     },
 
@@ -595,7 +532,6 @@ export function createFirebaseAdminServices(
       if (!canManage) return null;
 
       if (mutation.type === "start") {
-        if (existing.manifest.status !== "open") throw new HttpError(409, "room-not-open");
         if (!Array.isArray(mutation.rounds) || !mutation.snapshot || typeof mutation.snapshot !== "object" ||
             Array.isArray(mutation.snapshot) || (mutation.snapshot as Record<string, unknown>).matchId !== matchId ||
             !Array.isArray((mutation.snapshot as Record<string, unknown>).rounds) ||
@@ -604,12 +540,24 @@ export function createFirebaseAdminServices(
         }
         const snapshot = mutation.snapshot as Snapshot;
         const snapshotContent = JSON.stringify(snapshot, null, 2);
-        if (new TextEncoder().encode(snapshotContent).byteLength >= 900 * 1024) {
+        const nextSnapshotHash = snapshotHash(snapshot);
+        if (new TextEncoder().encode(snapshotContent).byteLength >= MAX_ROOM_SNAPSHOT_BYTES) {
           throw new HttpError(413, "snapshot-too-large");
         }
+        if (existing.manifest.status === "in_progress" && existing.manifest.activeRoundIndex === 0 &&
+            existing.manifest.snapshotHash === nextSnapshotHash &&
+            JSON.stringify(existing.manifest.rounds) === JSON.stringify(mutation.rounds)) {
+          return existing.manifest as Record<string, unknown>;
+        }
+        if (existing.manifest.status !== "open") throw new HttpError(409, "room-not-open");
         for (let attempt = 0; attempt < 4; attempt += 1) {
           const current = await readRoomManifest(env, matchId);
           if (!current) throw new HttpError(404, "room-not-found");
+          if (current.manifest.status === "in_progress" && current.manifest.activeRoundIndex === 0 &&
+              current.manifest.snapshotHash === nextSnapshotHash &&
+              JSON.stringify(current.manifest.rounds) === JSON.stringify(mutation.rounds)) {
+            return current.manifest as Record<string, unknown>;
+          }
           if (current.manifest.status !== "open") throw new HttpError(409, "room-not-open");
           const snapshotFile = await readRoomFile(
             env, `partidas/${matchId}/perguntas_snapshot.json`, fetcher
@@ -617,10 +565,12 @@ export function createFirebaseAdminServices(
           const started = {
             ...current.manifest,
             rounds: mutation.rounds,
-            snapshotHash: snapshotHash(snapshot),
+            snapshotHash: nextSnapshotHash,
             status: "in_progress",
             startsAtIso: mutation.startsAtIso,
-            tiebreakerActive: false
+            activeRoundIndex: 0,
+            tiebreakerActive: false,
+            resultsFinalized: false
           };
           const startedContent = JSON.stringify(started, null, 2);
           if (await commitRoomStart(
@@ -631,11 +581,68 @@ export function createFirebaseAdminServices(
         throw new HttpError(409, "room-manifest-conflict");
       }
 
+      if (mutation.type === "advance") {
+        const currentRoundIndex = Number.isInteger(existing.manifest.activeRoundIndex)
+          ? Number(existing.manifest.activeRoundIndex) : 0;
+        const rounds = mutation.rounds as Record<string, unknown>[];
+        const snapshot = mutation.snapshot as Snapshot;
+        const nextSnapshotHash = snapshotHash(snapshot);
+        if (existing.manifest.status === "in_progress" && currentRoundIndex === mutation.activeRoundIndex &&
+            existing.manifest.snapshotHash === nextSnapshotHash &&
+            JSON.stringify(existing.manifest.rounds) === JSON.stringify(rounds)) {
+          return existing.manifest as Record<string, unknown>;
+        }
+        const tiebreakerIndex = rounds.findIndex((round) => round.roundId === existing.manifest.tiebreakerRoundId);
+        if (existing.manifest.status !== "in_progress" ||
+            mutation.activeRoundIndex !== currentRoundIndex + 1 ||
+            mutation.activeRoundIndex >= rounds.length ||
+            (tiebreakerIndex >= 0 && mutation.activeRoundIndex >= tiebreakerIndex) ||
+            snapshot.matchId !== matchId || snapshot.rounds.length !== rounds.length ||
+            !Number.isFinite(Date.parse(mutation.startsAtIso))) {
+          throw new HttpError(409, "round-advance-unavailable");
+        }
+        const snapshotContent = JSON.stringify(snapshot, null, 2);
+        if (new TextEncoder().encode(snapshotContent).byteLength >= MAX_ROOM_SNAPSHOT_BYTES) {
+          throw new HttpError(413, "snapshot-too-large");
+        }
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const current = await readRoomManifest(env, matchId);
+          if (!current) throw new HttpError(404, "room-not-found");
+          const activeIndex = Number.isInteger(current.manifest.activeRoundIndex)
+            ? Number(current.manifest.activeRoundIndex) : 0;
+          if (current.manifest.status === "in_progress" && activeIndex === mutation.activeRoundIndex &&
+              current.manifest.snapshotHash === nextSnapshotHash &&
+              JSON.stringify(current.manifest.rounds) === JSON.stringify(rounds)) {
+            return current.manifest as Record<string, unknown>;
+          }
+          if (current.manifest.status !== "in_progress" || activeIndex + 1 !== mutation.activeRoundIndex) {
+            throw new HttpError(409, "round-advance-unavailable");
+          }
+          const snapshotFile = await readRoomFile(env, `partidas/${matchId}/perguntas_snapshot.json`, fetcher);
+          const updated = {
+            ...current.manifest,
+            rounds,
+            snapshotHash: nextSnapshotHash,
+            startsAtIso: mutation.startsAtIso,
+            activeRoundIndex: mutation.activeRoundIndex,
+            resultsFinalized: false
+          };
+          if (await commitRoomStart(
+            env, matchId, snapshotContent, JSON.stringify(updated, null, 2), current.updateTime,
+            snapshotFile?.updateTime ?? null, fetcher
+          )) return updated;
+        }
+        throw new HttpError(409, "room-manifest-conflict");
+      }
+
       if (mutation.type === "tiebreaker") {
+        if (existing.manifest.status === "in_progress" && existing.manifest.tiebreakerActive === true &&
+            typeof existing.manifest.tiebreakerRoundId === "string" && existing.manifest.tiebreakerRoundId) {
+          return existing.manifest as Record<string, unknown>;
+        }
         if (existing.manifest.status !== "in_progress" ||
             typeof existing.manifest.tiebreakerRoundId !== "string" || !existing.manifest.tiebreakerRoundId ||
-            existing.manifest.tiebreakerActive === true ||
-            !(await isEligibleForTiebreaker(env, matchId, existing.manifest, fetcher))) {
+            existing.manifest.tiebreakerActive === true) {
           throw new HttpError(409, "tiebreaker-unavailable");
         }
         return await updateRoomManifest(env, matchId, (current) => {
@@ -643,10 +650,86 @@ export function createFirebaseAdminServices(
               !current.tiebreakerRoundId || current.tiebreakerActive === true) {
             throw new HttpError(409, "tiebreaker-unavailable");
           }
-          return { ...current, tiebreakerActive: true, startsAtIso: new Date(Date.now() + 3000).toISOString() };
+          return {
+            ...current, tiebreakerActive: true, resultsFinalized: false,
+            startsAtIso: new Date(Date.now() + 3000).toISOString()
+          };
         }) as Record<string, unknown>;
       }
       return null;
+    },
+
+    async persistFinalResults(token, matchId, playerId, results, rawEnv): Promise<ResultFile[] | null> {
+      if (!/^partida_[A-Za-z0-9-]{1,80}$/.test(matchId)) return null;
+      const authenticated = await authenticateRoomMember(token, playerId, rawEnv);
+      if (!authenticated) return null;
+      const { env } = authenticated;
+      const initial = await readRoomManifest(env, matchId);
+      if (!initial || initial.manifest.status !== "in_progress" ||
+          !Array.isArray(initial.manifest.roster) || !Array.isArray(results) ||
+          results.length !== initial.manifest.roster.length) {
+        throw new HttpError(409, "room-final-results-incomplete");
+      }
+      const snapshotFile = await readRoomFile(env, `partidas/${matchId}/perguntas_snapshot.json`, fetcher);
+      if (!snapshotFile) throw new HttpError(409, "room-final-results-invalid");
+      let snapshot: Snapshot;
+      try { snapshot = JSON.parse(snapshotFile.content) as Snapshot; }
+      catch { throw new HttpError(409, "room-final-results-invalid"); }
+      if (snapshot.matchId !== matchId || !Array.isArray(snapshot.rounds) ||
+          typeof initial.manifest.snapshotHash !== "string" ||
+          snapshotHash(snapshot) !== initial.manifest.snapshotHash) {
+        throw new HttpError(409, "room-final-results-invalid");
+      }
+      const resultByPlayer = new Map(results.map((result) => [result.playerId, result]));
+      const roster = initial.manifest.roster.flatMap((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const member = entry as Record<string, unknown>;
+        return typeof member.playerId === "string" && typeof member.displayName === "string"
+          ? [{ playerId: member.playerId, displayName: member.displayName }]
+          : [];
+      });
+      if (roster.length !== initial.manifest.roster.length ||
+          roster.some((member) => !resultByPlayer.has(member.playerId))) {
+        throw new HttpError(409, "room-final-results-invalid");
+      }
+      const finalizedAt = new Date().toISOString();
+      const finalResults: ResultFile[] = roster.map((member) => {
+        const result = resultByPlayer.get(member.playerId)!;
+        if (result.matchId !== matchId || result.playerId !== member.playerId || result.status !== "finished" ||
+            !Number.isInteger(result.revision) || result.revision < 0 || !Number.isInteger(result.currentRound) ||
+            !Array.isArray(result.answers) || result.answers.length > 500) {
+          throw new HttpError(409, "room-final-results-invalid");
+        }
+        return {
+          schemaVersion: "1.0.0",
+          matchId,
+          playerId: member.playerId,
+          revision: result.revision,
+          currentRound: result.currentRound,
+          status: "finished",
+          answers: result.answers,
+          ...(Number.isInteger(result.powerCharges) ? { powerCharges: Math.max(0, Math.min(3, result.powerCharges!)) } : {}),
+          ...(Array.isArray(result.powerAwardedRounds)
+            ? { powerAwardedRounds: result.powerAwardedRounds.filter(Number.isInteger) } : {}),
+          ...(Array.isArray(result.usedPowerQuestionIds)
+            ? { usedPowerQuestionIds: result.usedPowerQuestionIds.filter((value): value is string => typeof value === "string") } : {}),
+          updatedAtIso: finalizedAt
+        };
+      });
+
+      await Promise.all(finalResults.map((result) => {
+        const suffix = result.playerId.replace(/^jogador_/, "");
+        return patchFile(`partidas/${matchId}/resultados/jogador_${suffix}.json`,
+          JSON.stringify(result, null, 2), env, fetcher);
+      }));
+      await updateRoomManifest(env, matchId, (current) => {
+        if (current.status !== "in_progress" || current.snapshotHash !== initial.manifest.snapshotHash ||
+            current.tiebreakerActive !== initial.manifest.tiebreakerActive) {
+          throw new HttpError(409, "room-finalize-conflict");
+        }
+        return { ...current, resultsFinalized: true };
+      });
+      return finalResults;
     },
 
     async listMembers(rawEnv): Promise<MemberAccount[]> {

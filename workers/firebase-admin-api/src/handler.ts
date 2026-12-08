@@ -1,5 +1,6 @@
 import { HttpError } from "./errors.js";
 import { normalizeMemberInput, normalizePasswordInput } from "./validators.js";
+import type { ResultFile } from "../../../src/types/index.js";
 
 export interface WorkerEnv {
   ALLOWED_ORIGINS?: string;
@@ -40,6 +41,7 @@ export interface RoomIdentity {
   playerId: string;
   displayName: string;
   isAdmin: boolean;
+  matchStatus?: "open" | "in_progress";
 }
 
 export type RoomManifestMutation =
@@ -49,11 +51,15 @@ export type RoomManifestMutation =
       participant: { playerId: string; displayName: string; avatarId?: string; team?: string };
     }
   | { type: "start"; playerId: string; rounds: unknown; snapshot: unknown; startsAtIso: string }
+  | { type: "advance"; playerId: string; rounds: unknown; snapshot: unknown; activeRoundIndex: number; startsAtIso: string }
   | { type: "tiebreaker"; playerId: string };
 
 export interface RoomWorkerServices {
   authorizeRoom(token: string, matchId: string, playerId: string, env: WorkerEnv): Promise<RoomIdentity | null>;
   mutateRoom(token: string, matchId: string, mutation: RoomManifestMutation, env: WorkerEnv): Promise<Record<string, unknown> | null>;
+  persistFinalResults?(
+    token: string, matchId: string, playerId: string, results: ResultFile[], env: WorkerEnv
+  ): Promise<ResultFile[] | null>;
 }
 
 function originList(env: WorkerEnv): Set<string> {

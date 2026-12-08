@@ -3,7 +3,9 @@ import {
   RoomStateStore,
   type RoomAnswer,
   type RoomCommand,
+  type RoomGameContext,
   type RoomIdentity,
+  type RoomVoteOption,
   type RoomStorage
 } from "./room-state.js";
 
@@ -77,6 +79,23 @@ export class QuizRoom {
     const url = new URL(request.url);
     if (url.pathname === "/ticket" && request.method === "POST") return this.issueTicket(request);
     if (url.pathname === "/lease" && request.method === "POST") return this.renewLease(request);
+    if (url.pathname === "/context-status" && request.method === "GET") {
+      return jsonResponse({ available: this.roomState.hasGameContext() }, 200);
+    }
+    if (url.pathname === "/activity" && request.method === "GET") {
+      const viewer = url.searchParams.get("viewer") ?? "";
+      if (!/^jogador_[A-Za-z0-9_-]{1,120}$/.test(viewer)) {
+        return jsonResponse({ error: "invalid-viewer" }, 400);
+      }
+      return jsonResponse(this.activityWithPresence(viewer), 200);
+    }
+    if (url.pathname === "/validate-tiebreaker" && request.method === "POST") return this.validateTiebreaker(request);
+    if (url.pathname === "/final-results" && request.method === "GET") {
+      return jsonResponse(this.roomState.finalResults(), 200);
+    }
+    if (url.pathname === "/context" && request.method === "POST") return this.updateGameContext(request);
+    if (url.pathname === "/validate-advance" && request.method === "POST") return this.validateAdvance(request);
+    if (url.pathname === "/activate-tiebreaker" && request.method === "POST") return this.activateTiebreaker(request);
     if (url.pathname === "/connect" && request.method === "GET") return this.connect(request, url);
     return jsonResponse({ error: "not-found" }, 404);
   }
@@ -113,10 +132,19 @@ export class QuizRoom {
     let command: RoomCommand | null = null;
     if (value.type === "chat.send" && typeof value.text === "string") {
       command = { id: value.id, type: "chat.send", text: value.text };
-    } else if (value.type === "vote.set" && typeof value.categoryId === "string") {
-      command = { id: value.id, type: "vote.set", categoryId: value.categoryId };
+    } else if (value.type === "vote.set" && typeof value.categoryId === "string" &&
+        (value.roundIndex === undefined || Number.isInteger(value.roundIndex))) {
+      command = {
+        id: value.id, type: "vote.set", categoryId: value.categoryId,
+        ...(Number.isInteger(value.roundIndex) ? { roundIndex: value.roundIndex as number } : {}),
+        ...(Array.isArray(value.options) ? { options: value.options as RoomVoteOption[] } : {})
+      };
     } else if (value.type === "reaction.send" && typeof value.emoji === "string") {
       command = { id: value.id, type: "reaction.send", emoji: value.emoji };
+    } else if (value.type === "question.ready" && typeof value.questionInstanceId === "string") {
+      command = { id: value.id, type: "question.ready", questionInstanceId: value.questionInstanceId };
+    } else if (value.type === "power.use" && typeof value.questionInstanceId === "string") {
+      command = { id: value.id, type: "power.use", questionInstanceId: value.questionInstanceId };
     } else if (value.type === "result.update" && typeof value.matchId === "string" &&
         MATCH_ID.test(value.matchId) && Number.isInteger(value.revision) &&
         Number.isInteger(value.currentRound) && typeof value.status === "string" &&
@@ -145,7 +173,14 @@ export class QuizRoom {
       type: "ack",
       id: value.id,
       ok: result.ok,
-      ...(result.ok ? (result.message ? { message: result.message } : {}) : { error: result.error })
+      ...(result.ok ? {
+        ...(result.message ? { message: result.message } : {}),
+        ...(result.responseOrder == null ? {} : { responseOrder: result.responseOrder }),
+        ...(result.readyAtIso == null ? {} : { readyAtIso: result.readyAtIso }),
+        ...(result.remainingMs == null ? {} : { remainingMs: result.remainingMs }),
+        ...(result.nextQuestionInMs == null ? {} : { nextQuestionInMs: result.nextQuestionInMs }),
+        ...(result.removedOptionId == null ? {} : { removedOptionId: result.removedOptionId })
+      } : { error: result.error })
     });
     if (result.ok) {
       this.scheduleExpiry();
@@ -246,6 +281,89 @@ export class QuizRoom {
     }
   }
 
+  private async updateGameContext(request: Request): Promise<Response> {
+    const contentLength = Number(request.headers.get("content-length") ?? 0);
+    if (contentLength > 900 * 1024) return jsonResponse({ error: "context-too-large" }, 413);
+    let value: unknown;
+    try { value = await request.json(); }
+    catch { return jsonResponse({ error: "invalid-room-context" }, 400); }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return jsonResponse({ error: "invalid-room-context" }, 400);
+    }
+    try {
+      this.roomState.setGameContext(value as RoomGameContext);
+      this.scheduleExpiry();
+      this.broadcastActivity();
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      return jsonResponse({ error: error instanceof Error ? error.message : "invalid-room-context" }, 400);
+    }
+  }
+
+  private async validateAdvance(request: Request): Promise<Response> {
+    const contentLength = Number(request.headers.get("content-length") ?? 0);
+    if (contentLength > 900 * 1024) return jsonResponse({ error: "request-too-large" }, 413);
+    let input: unknown;
+    try { input = await request.json(); }
+    catch { return jsonResponse({ error: "invalid-round-advance" }, 400); }
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return jsonResponse({ error: "invalid-round-advance" }, 400);
+    }
+    const value = input as Record<string, unknown>;
+    if (typeof value.playerId !== "string" || !/^jogador_[A-Za-z0-9_-]{1,120}$/.test(value.playerId) ||
+        typeof value.isAdmin !== "boolean" || !Number.isInteger(value.activeRoundIndex) ||
+        typeof value.startsAtIso !== "string" || !Array.isArray(value.rounds) ||
+        !value.snapshot || typeof value.snapshot !== "object" || Array.isArray(value.snapshot)) {
+      return jsonResponse({ error: "invalid-round-advance" }, 400);
+    }
+    const result = this.roomState.validateAdvance({
+      playerId: value.playerId,
+      isAdmin: value.isAdmin,
+      rounds: value.rounds,
+      snapshot: value.snapshot,
+      activeRoundIndex: value.activeRoundIndex as number,
+      startsAtIso: value.startsAtIso
+    });
+    return result.ok ? jsonResponse({ ok: true }, 200) : jsonResponse(result, 409);
+  }
+
+  private async validateTiebreaker(request: Request): Promise<Response> {
+    const contentLength = Number(request.headers.get("content-length") ?? 0);
+    if (contentLength > MAX_TICKET_BODY) return jsonResponse({ error: "request-too-large" }, 413);
+    let value: unknown;
+    try { value = await request.json(); }
+    catch { return jsonResponse({ error: "invalid-tiebreaker" }, 400); }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return jsonResponse({ error: "invalid-tiebreaker" }, 400);
+    }
+    const body = value as Record<string, unknown>;
+    if (typeof body.playerId !== "string" || !/^jogador_[A-Za-z0-9_-]{1,120}$/.test(body.playerId) ||
+        typeof body.isAdmin !== "boolean") return jsonResponse({ error: "invalid-tiebreaker" }, 400);
+    const result = this.roomState.validateTiebreaker(body.playerId, body.isAdmin);
+    return result.ok ? jsonResponse({ ok: true }, 200) : jsonResponse(result, 409);
+  }
+
+  private async activateTiebreaker(request: Request): Promise<Response> {
+    let value: unknown;
+    try { value = await request.json(); }
+    catch { return jsonResponse({ error: "invalid-tiebreaker" }, 400); }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return jsonResponse({ error: "invalid-tiebreaker" }, 400);
+    }
+    const body = value as Record<string, unknown>;
+    if (!Number.isInteger(body.activeRoundIndex) || typeof body.startsAtIso !== "string") {
+      return jsonResponse({ error: "invalid-tiebreaker" }, 400);
+    }
+    try {
+      this.roomState.activateTiebreaker(body.activeRoundIndex as number, body.startsAtIso);
+      this.scheduleExpiry();
+      this.broadcastActivity();
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      return jsonResponse({ error: error instanceof Error ? error.message : "invalid-tiebreaker" }, 409);
+    }
+  }
+
   private connect(request: Request, url: URL): Response {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return jsonResponse({ error: "websocket-upgrade-required" }, 426);
@@ -272,12 +390,13 @@ export class QuizRoom {
     server.serializeAttachment({ identity, leaseExpiresAt: Date.now() + ROOM_SOCKET_LEASE_MS });
     this.ctx.acceptWebSocket(server, ["room"]);
     this.scheduleExpiry();
-    safeSend(server, { type: "snapshot", activity: this.activityWithPresence() });
+    safeSend(server, { type: "snapshot", activity: this.activityWithPresence(identity.playerId) });
     this.broadcastPresence(server);
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
   }
 
-  private activityWithPresence() {
+  private activityWithPresence(viewerPlayerId?: string) {
+    const activity = this.roomState.snapshotFor(viewerPlayerId ?? "");
     const online = new Map<string, { playerId: string; displayName: string }>();
     for (const socket of this.activeSockets()) {
       const identity = identityFromSocket(socket);
@@ -286,7 +405,12 @@ export class QuizRoom {
         displayName: identity.displayName
       });
     }
-    return { ...this.roomState.snapshot(), onlinePlayers: [...online.values()] };
+    const powerUses = activity.powerUses.map((event) => {
+      if (event.playerId === viewerPlayerId) return event;
+      const { removedOptionId: _removedOptionId, ...publicEvent } = event;
+      return publicEvent;
+    });
+    return { ...activity, powerUses, onlinePlayers: [...online.values()] };
   }
 
   private sockets(): RoomSocket[] {
@@ -302,8 +426,10 @@ export class QuizRoom {
   }
 
   private broadcastActivity(): void {
-    const frame = JSON.stringify({ type: "activity", activity: this.activityWithPresence() });
     for (const socket of this.activeSockets()) {
+      const identity = identityFromSocket(socket);
+      if (!identity) continue;
+      const frame = JSON.stringify({ type: "activity", activity: this.activityWithPresence(identity.playerId) });
       try { socket.send(frame); }
       catch { try { socket.close(1011, "send-failed"); } catch { /* socket already closed */ } }
     }
@@ -361,6 +487,8 @@ function roomAnswer(value: unknown): RoomAnswer | null {
       ? { selectedAnswer: raw.selectedAnswer } : {}),
     ...(typeof raw.responseTimeMs === "number" || raw.responseTimeMs === null
       ? { responseTimeMs: raw.responseTimeMs } : {}),
+    ...(Number.isInteger(raw.responseOrder) && Number(raw.responseOrder) > 0
+      ? { responseOrder: Number(raw.responseOrder) } : {}),
     ...(typeof raw.answeredAtIso === "string" ? { answeredAtIso: raw.answeredAtIso } : {})
   };
 }

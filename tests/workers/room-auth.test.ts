@@ -89,7 +89,8 @@ describe("Firebase-backed live room authorization", () => {
       email: "ana@members.quiz-club.invalid",
       playerId: "jogador_member-uid",
       displayName: "Ana",
-      isAdmin: false
+      isAdmin: false,
+      matchStatus: "open"
     });
   });
 

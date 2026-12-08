@@ -4,6 +4,8 @@ import type { App } from "../../src/app.js";
 import type { Catalog } from "../../src/repositories/questions.js";
 import type { MatchManifest } from "../../src/types/index.js";
 import { matchesScreen } from "../../src/screens/matches.js";
+import { readFileSync } from "node:fs";
+import type { QuestionPack } from "../../src/types/index.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -63,6 +65,24 @@ afterEach(() => {
 });
 
 describe("matches screen lifecycle", () => {
+  it("cria duas rodadas normais por padrão para a votação de categoria entrar em jogo", async () => {
+    const files = (JSON.parse(readFileSync("public/packs/manifest.json", "utf-8")) as { files: string[] }).files;
+    const packs = files.map((file) => JSON.parse(readFileSync(`public/packs/${file}`, "utf-8")) as QuestionPack);
+    const catalog: Catalog = {
+      valid: packs.map((pack) => ({ pack, sourceFile: pack.packId, validation: { ok: true, file: pack.packId, errors: [], warnings: [] } })),
+      invalid: [], conflicts: []
+    };
+    const { app, cleanups } = makeApp(async () => catalog, async () => []);
+    app.refreshCatalog = vi.fn(async () => catalog);
+    app.player = { playerId: "jogador_1", displayName: "Ana" } as never;
+    const root = document.createElement("main");
+
+    await matchesScreen(root, app);
+
+    expect(root.querySelectorAll(".round-builder-card")).toHaveLength(2);
+    cleanups[0]?.();
+  });
+
   it("does not subscribe or start polling if navigation happens while the catalog loads", async () => {
     const catalog = deferred<Catalog>();
     const interval = vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>);

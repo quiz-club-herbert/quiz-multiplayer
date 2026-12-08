@@ -73,9 +73,9 @@ function renderProfileSetup(root: HTMLElement, app: App) {
   const hero = el("section", { class: "welcome-hero onboarding-hero" }, [
     el("div", { class: "welcome-copy" }, [
       el("p", { class: "eyebrow" }, ["QUIZ MULTIPLAYER 2.0"]),
-      el("h1", { class: "hero-title" }, ["Pensa rápido. Vence bonito."]),
+      el("h1", { class: "hero-title" }, ["Acerta. Soma. Vence bonito."]),
       el("p", { class: "hero-description" }, [
-        "Um quiz de velocidade para jogar com a tua gente. Escolhe um nome, monta o teu avatar e entra."
+        "Um quiz ao vivo para jogar com a tua gente. Escolhe um nome, monta o teu avatar e entra."
       ]),
       el("div", { class: "hero-footnote" }, [
         el("span", { class: "hero-footnote-dot", "aria-hidden": "true" }),
@@ -176,6 +176,22 @@ function renderDashboard(root: HTMLElement, app: App) {
         await app.navigate(adminScreen);
       }
     }, ["Administração"])
+  ]);
+
+  const leaderboardCard = el("section", { class: "card dashboard-card leaderboard-dashboard-card" }, [
+    el("span", { class: "mini-icon leaderboard-icon", "aria-hidden": "true" }, ["🏆"]),
+    el("div", { class: "dashboard-card-copy" }, [
+      el("h2", {}, ["Ranking geral"]),
+      el("p", { class: "muted" }, ["Pontos, vitórias de rodada e aproveitamento de todos os amigos."])
+    ]),
+    el("button", {
+      class: "secondary-button",
+      onclick: async () => {
+        app.sfx.click();
+        const { leaderboardScreen } = await import("./leaderboard.js");
+        await app.navigate(leaderboardScreen);
+      }
+    }, ["Ver ranking"])
   ]);
 
   const qualitySelect = el("select", { "aria-label": "Qualidade visual" }, [
@@ -282,8 +298,8 @@ function renderDashboard(root: HTMLElement, app: App) {
   ]);
 
   const dashboardTools = app.mode !== "firebase" || app.auth?.isAdmin
-    ? el("section", { class: "dashboard-tools" }, [adminCard, settings])
-    : el("section", { class: "dashboard-tools" }, [settings]);
+    ? el("section", { class: "dashboard-tools" }, [leaderboardCard, adminCard, settings])
+    : el("section", { class: "dashboard-tools" }, [leaderboardCard, settings]);
   root.append(hero, dashboardTools);
 
   if (app.auth?.isConfigured) {

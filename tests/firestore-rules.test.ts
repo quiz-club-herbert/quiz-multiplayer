@@ -142,14 +142,17 @@ suite("Firestore member rules", () => {
     }));
   });
 
-  it("allows an active member to create and update only their own result file", async () => {
+  it("blocks active members from creating or editing authoritative result files", async () => {
     await seedMember();
     const db = memberDb();
     const ownResultPath = `partidas/partida_demo/resultados/jogador_${memberUid}.json`;
     const ownResultRef = doc(db, "files", docId(ownResultPath));
 
-    await assertSucceeds(setDoc(ownResultRef, fileRecord(ownResultPath)));
-    await assertSucceeds(updateDoc(ownResultRef, {
+    await assertFails(setDoc(ownResultRef, fileRecord(ownResultPath)));
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "files", docId(ownResultPath)), fileRecord(ownResultPath));
+    });
+    await assertFails(updateDoc(ownResultRef, {
       content: "{\"playerId\":\"jogador_member-ana\"}",
       modifiedTime: "2026-12-06T00:01:00.000Z"
     }));

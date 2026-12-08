@@ -1,6 +1,6 @@
 /**
  * Cronômetro LOCAL por jogador — regra central da competição (seção 1.1):
- * a velocidade é medida do instante em que a pergunta fica visível/interativa
+ * o limite de tempo conta a partir do instante em que a pergunta fica visível/interativa
  * até a seleção, usando performance.now() no próprio dispositivo.
  * O armazenamento remoto nunca é cronômetro nem árbitro por ordem de chegada.
  */
@@ -27,14 +27,15 @@ export class TimerEngine {
   setLimit(ms: number) { this.limitMs = ms; }
 
   /** Chamado SOMENTE quando pergunta+alternativas estão visíveis e interativas. */
-  start(onTimeout?: () => void) {
+  start(onTimeout?: () => void, initialElapsedMs = 0) {
     if (this.state === "running") return;
     this.state = "running";
     this.pausedForVisibility = false;
-    this.startedAt = this.clock.now();
+    const elapsed = Number.isFinite(initialElapsedMs) ? Math.max(0, initialElapsedMs) : 0;
+    this.startedAt = this.clock.now() - elapsed;
     this.onTimeout = onTimeout ?? null;
     if (this.limitMs > 0) {
-      this.timeoutHandle = setTimeout(() => this.onTimeout?.(), this.limitMs);
+      this.timeoutHandle = setTimeout(() => this.onTimeout?.(), Math.max(0, this.limitMs - elapsed));
     }
   }
 

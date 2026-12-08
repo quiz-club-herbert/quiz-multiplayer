@@ -126,18 +126,84 @@ describe("Cloudflare quiz room", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ identity: ana, origin: "https://quiz-club-herbert.github.io", matchId })
     }));
+    const contextResponse = await room.fetch(new Request("https://room.internal/context", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        matchId, createdBy: ana.playerId, status: "in_progress", activeRoundIndex: 0,
+        requiredRoundCount: 1, startsAtIso: new Date(Date.now() - 1_000).toISOString(),
+        roster: [{ playerId: ana.playerId, displayName: ana.displayName }],
+        snapshot: { matchId, rounds: [{ roundId: "round_01", timeLimitMs: 15_000, questions: [{
+          questionInstanceId: "round_01_q001", packId: "geografia",
+          question: { id: "q1", type: "multiple_choice", correctOptionId: "a", options: [{ id: "a" }, { id: "b" }] }
+        }] }] }
+      })
+    }));
+    expect(contextResponse.status).toBe(204);
+    await room.webSocketMessage(sender as never, JSON.stringify({
+      id: "ready-1", type: "question.ready", questionInstanceId: "round_01_q001"
+    }));
     await room.webSocketMessage(sender as never, JSON.stringify({
       id: "answer-1", type: "result.update", matchId, playerId: "jogador_admin", revision: 1,
       currentRound: 1, status: "playing", updatedAtIso: "2026-12-06T12:00:01.000Z",
       answer: { questionInstanceId: "round_01_q001", questionId: "q1", status: "answered", selectedOptionId: "a", responseTimeMs: 500 }
     }));
 
-    expect(sender.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === "ack"))
+    expect(sender.sent.map((frame) => JSON.parse(frame)).find((frame) => frame.type === "ack" && frame.id === "answer-1"))
       .toMatchObject({ type: "ack", id: "answer-1", ok: true });
     expect(JSON.parse(peer.sent.at(-1)!)).toMatchObject({
       type: "activity",
-      activity: { results: [{ playerId: ana.playerId, displayName: ana.displayName, answers: [{ selectedOptionId: "a" }] }] }
+      activity: { results: [{ playerId: ana.playerId, displayName: ana.displayName, answers: [{ correct: true }] }] }
     });
+    expect(JSON.parse(peer.sent.at(-1)!).activity.results[0].answers[0]).not.toHaveProperty("selectedOptionId");
+    expect(sender.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "activity").at(-1)
+      .activity.results[0].answers[0]).toHaveProperty("selectedOptionId", "a");
+  });
+
+  it("keeps the removed option private to the player who used the power", async () => {
+    const { room, sockets, storage } = makeRoom();
+    const sender = new FakeSocket();
+    attach(sender, ana);
+    const bia = { uid: "uid-bia", playerId: "jogador_uid-bia", displayName: "Bia" };
+    const peer = new FakeSocket();
+    attach(peer, bia);
+    sockets.push(sender, peer);
+    storage.put("room:match-id", matchId);
+    const startsAtIso = new Date(Date.now() - 1_000).toISOString();
+    await room.fetch(new Request("https://room.internal/context", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        matchId, createdBy: ana.playerId, status: "in_progress", activeRoundIndex: 0,
+        startsAtIso, roster: [ana, bia].map(({ playerId, displayName }) => ({ playerId, displayName })),
+        snapshot: { matchId, rounds: [{ roundId: "round_01", timeLimitMs: 15_000, questions: [{
+          questionInstanceId: "round_01_q001", packId: "geografia",
+          question: { id: "q1", type: "multiple_choice", correctOptionId: "a", options: [{ id: "a" }, { id: "b" }, { id: "c" }] }
+        }] }] }
+      })
+    }));
+    const stored = storage.get<Record<string, unknown>>("room:state")!;
+    const activity = stored.activity as Record<string, unknown>;
+    activity.results = [{
+      matchId, playerId: ana.playerId, displayName: ana.displayName, revision: 1,
+      currentRound: 1, status: "playing", answers: [], powerCharges: 1,
+      powerAwardedRounds: [], updatedAtIso: new Date().toISOString()
+    }];
+    storage.put("room:state", stored);
+    await room.webSocketMessage(sender as never, JSON.stringify({
+      id: "ready", type: "question.ready", questionInstanceId: "round_01_q001"
+    }));
+    await room.webSocketMessage(sender as never, JSON.stringify({
+      id: "power", type: "power.use", questionInstanceId: "round_01_q001"
+    }));
+
+    const senderFrames = sender.sent.map((frame) => JSON.parse(frame));
+    const peerFrames = peer.sent.map((frame) => JSON.parse(frame));
+    const ack = senderFrames.find((frame) => frame.type === "ack" && frame.id === "power");
+    const senderActivity = senderFrames.filter((frame) => frame.type === "activity").at(-1);
+    const peerActivity = peerFrames.filter((frame) => frame.type === "activity").at(-1);
+    expect(ack).toMatchObject({ ok: true, removedOptionId: expect.stringMatching(/^[bc]$/) });
+    expect(senderActivity.activity.powerUses[0]).toHaveProperty("removedOptionId", ack.removedOptionId);
+    expect(peerActivity.activity.powerUses[0]).not.toHaveProperty("removedOptionId");
   });
 
   it("rejects malformed or oversized socket frames without broadcasting state", async () => {

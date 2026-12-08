@@ -60,3 +60,23 @@ Original prompt: Build Quiz Club 2.0 with attractive animated UI and avatars, ma
 - O primeiro teste de regras revelou uma interpolação inválida no caminho do manifesto; ela foi corrigida e a suíte do emulador passou depois. O build emite aviso de chunk JavaScript acima de 500 kB, sem falhar.
 - Wrangler dry-run inclui o Durable Object SQLite `QuizRoom` e reportou 120.94 KiB (27.64 KiB gzip). O CLI não está autenticado e não houve publicação das novas versões; o site online continua na versão anterior.
 - Não foi configurada faturação nem feito upgrade. A implementação e verificações locais não consomem recursos de plano pago.
+
+## Revisão da versão 2.0 — 2026-12-08
+
+- A suíte focada confirmou a privacidade das respostas ao vivo e a pontuação calculada pelo servidor; corrigi a tipagem do retorno de `markQuestionReady` para representar explicitamente `null` quando não há sala ao vivo.
+- Revisão das capturas desktop/mobile apontou que o controle de poder ainda ocupava espaço em perguntas V/F. Agora a área inteira do poder fica oculta nesses casos; a sala também rejeita o comando no servidor.
+- Playwright smoke percorreu perfil, sala, votação, chat, contagem, resposta/feedback, placar, revanche; sem erros de console e sem overflow nos tamanhos responsivos verificados.
+- Build, suíte completa, regras Firestore, validação de perguntas e conferência final de publicação ainda precisam ser rodados nesta revisão.
+- Verificação final local desta revisão: `npm test` passou com 219 aprovados e 12 ignorados; `npm run build` passou (Vite mantém o aviso já conhecido de chunk JavaScript acima de 500 kB); Worker type-check, `npm run validate:questions -- public/packs/`, Firestore Emulator (12 regras), Wrangler dry-run e `git diff --check` passaram.
+- O smoke visual percorreu o jogo até à revanche sem erros de console; as capturas desktop/mobile foram inspecionadas e a captura V/F confirma que o poder já não aparece nessa modalidade.
+- A publicação ainda depende da etapa protegida de autenticação Cloudflare; o dry-run foi local e não alterou o Worker online.
+
+## Pontuação e dinâmica das rodadas — 2026-12-08
+
+- A pontuação por pergunta usa a ordem de confirmação do servidor, sem comparar milissegundos: 10, 8, 6 e 4 pontos; do quarto lugar em diante, 4. Respostas erradas e tempo esgotado valem zero. O(s) vencedor(es) da rodada ganham mais 1 ponto.
+- O jogador ou jogadores em último lugar recebem poder de eliminar uma alternativa errada; o comando só aparece e só é aceite em perguntas de múltipla escolha. O uso é anunciado a todos os participantes.
+- Cada intervalo entre rodadas oferece três categorias; votos de quem está em último valem 2 até cinco jogadores e 3 entre seis e dez. Empates de votação são resolvidos por sorteio reproduzível da sala.
+- Adicionado um intervalo de 3 segundos para ler a explicação antes de a pergunta seguinte começar, avanço automático no cliente e recuperação por snapshot autenticado se a confirmação de uma resposta se perder. Enquanto a sala reconcilia, a resposta fica bloqueada para evitar duplicação.
+- Mantidos feedback visual/sonoro, placar ao vivo, desempate, reações, chat, conexão/reconexão, revanche e ranking geral com estatísticas.
+- Verificações finais locais: `npm test -- --run` (224 passaram, 12 ignorados); `npm run build`; `npm run validate:questions -- public/packs/` (2/2); type-check do Worker; Firestore Emulator (12 regras); Wrangler dry-run e `git diff --check` passaram. O smoke Playwright percorreu a partida até à revanche sem erros de console.
+- O build mantém um aviso de chunk JavaScript acima de 500 kB. Não há mudança de plano nem de cobrança. A nova versão ainda não foi publicada: o Worker online e o Pages continuam na versão anterior até concluir o deploy.
